@@ -294,9 +294,8 @@
               写真添付と同時に自動読み取り
             </label>
             <select id="ocr-engine" style="width:auto; padding:4px 8px; font-size:0.8rem;">
-              <option value="auto">OCR: 自動選択</option>
-              <option value="gemini">OCR: Gemini (高精度)</option>
-              <option value="local">OCR: ローカル (オフライン)</option>
+              <option value="transformers">OCR: ローカルAI (Qwen2.5-VL)</option>
+              <option value="tesseract">OCR: 高速テキスト認識 (Tesseract)</option>
             </select>
           </div>
           <div id="f-image-preview" style="display:none; margin-top:8px;">
