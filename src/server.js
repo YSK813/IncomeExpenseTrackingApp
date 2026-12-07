@@ -59,6 +59,7 @@ db.exec(`
     name TEXT NOT NULL,
     unit_price INTEGER DEFAULT 0,
     qty INTEGER DEFAULT 1,
+    remaining_qty INTEGER,
     tax_mode TEXT DEFAULT 'inc',
     discount_val INTEGER DEFAULT 0,
     discount_type TEXT DEFAULT 'yen',
@@ -161,7 +162,12 @@ ensureColumns('receipts', [
   ['tax10_base', 'INTEGER'],
   ['tax10_amount', 'INTEGER']
 ]);
-ensureColumns('items', [['jan_code', "TEXT DEFAULT ''"]]);
+ensureColumns('items', [
+  ['jan_code', "TEXT DEFAULT ''"],
+  ['remaining_qty', 'INTEGER']
+]);
+db.exec('UPDATE items SET remaining_qty = qty WHERE remaining_qty IS NULL');
+
 ensureColumns('shopping_list', [
   ['jan_code', "TEXT DEFAULT ''"],
   ['note', "TEXT DEFAULT ''"]
@@ -190,7 +196,6 @@ function writeAuditLog(req, action, detail = '') {
     const ip = req ? getClientIp(req) : 'system';
     db.prepare('INSERT INTO audit_logs (timestamp, ip, action, detail) VALUES (?, ?, ?, ?)')
       .run(getNowJSTStr(), ip, String(action), String(detail || '').slice(0, 300));
-    // 最新500件のみ保持
     db.prepare('DELETE FROM audit_logs WHERE id NOT IN (SELECT id FROM audit_logs ORDER BY id DESC LIMIT 500)').run();
   } catch (err) {
     console.error('[AuditLog Error]', err.message);
@@ -245,6 +250,11 @@ const DEFAULT_SETTINGS = {
   paymentSchedules: {
     'クレジットカード': { enabled: true, closingDay: 31, payMonthOffset: 1, payDay: 27 }
   },
+  quickPresets: [
+    { id: 'qp_1', label: '☕ コーヒー', store: 'コンビニ', name: 'コーヒー', amount: 150, category: '飲料・酒', paymentMethod: 'PayPay・QR決済' },
+    { id: 'qp_2', label: '🍵 自販機飲料', store: '自販機', name: 'ペットボトル飲料', amount: 160, category: '飲料・酒', paymentMethod: '電子マネー・交通系IC' },
+    { id: 'qp_3', label: '🍱 ランチ', store: 'コンビニ・外食', name: '昼食代', amount: 650, category: '加工食品・冷凍', paymentMethod: 'PayPay・QR決済' }
+  ],
   storages: ['冷蔵', '冷凍', '常温'],
   defaultPayment: '現金',
   defaultTaxType: '内税',
@@ -278,6 +288,7 @@ function getPublicSettings() {
     incomeCategories: s.incomeCategories,
     paymentMethods: s.paymentMethods,
     paymentSchedules: s.paymentSchedules || {},
+    quickPresets: s.quickPresets || [],
     storages: s.storages,
     defaultPayment: s.defaultPayment,
     defaultTaxType: s.defaultTaxType,
@@ -599,6 +610,7 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
   if (Array.isArray(body.categories) && body.categories.length > 0) updates.categories = body.categories;
   if (Array.isArray(body.incomeCategories) && body.incomeCategories.length > 0) updates.incomeCategories = body.incomeCategories;
   if (Array.isArray(body.paymentMethods) && body.paymentMethods.length > 0) updates.paymentMethods = body.paymentMethods;
+
   if (body.paymentSchedules && typeof body.paymentSchedules === 'object' && !Array.isArray(body.paymentSchedules)) {
     const cleaned = {};
     for (const [method, rule] of Object.entries(body.paymentSchedules)) {
@@ -612,6 +624,19 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
     }
     updates.paymentSchedules = cleaned;
   }
+
+  if (Array.isArray(body.quickPresets)) {
+    updates.quickPresets = body.quickPresets.map((p, idx) => ({
+      id: p.id || `qp_${Date.now()}_${idx}`,
+      label: String(p.label || p.name || '定型支出').trim(),
+      store: String(p.store || 'コンビニ').trim(),
+      name: String(p.name || p.label || '定型支出').trim(),
+      amount: Math.max(1, Math.round(Number(p.amount) || 0)),
+      category: String(p.category || 'その他'),
+      paymentMethod: String(p.paymentMethod || '現金')
+    }));
+  }
+
   if (Array.isArray(body.storages) && body.storages.length > 0) updates.storages = body.storages;
   if (typeof body.defaultPayment === 'string') updates.defaultPayment = body.defaultPayment;
   if (body.defaultTaxType === '内税' || body.defaultTaxType === '外税') updates.defaultTaxType = body.defaultTaxType;
@@ -846,6 +871,7 @@ function processRecurringExpenses(forceNow = false) {
           name: r.title,
           unitPrice: r.amount,
           qty: 1,
+          remainingQty: 0,
           taxMode: 'inc',
           discountVal: 0,
           discountType: 'yen',
@@ -904,6 +930,7 @@ function getAllReceipts() {
       name: row.name,
       unitPrice: row.unit_price,
       qty: row.qty,
+      remainingQty: row.remaining_qty !== null && row.remaining_qty !== undefined ? row.remaining_qty : row.qty,
       taxMode: row.tax_mode,
       discountVal: row.discount_val,
       discountType: row.discount_type,
@@ -983,19 +1010,25 @@ const insertReceiptTx = db.transaction((receipt) => {
   );
 
   const stmtItem = db.prepare(`
-    INSERT INTO items (id, receipt_id, jan_code, name, unit_price, qty, tax_mode, discount_val, discount_type, category, storage, expiry_date, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO items (id, receipt_id, jan_code, name, unit_price, qty, remaining_qty, tax_mode, discount_val, discount_type, category, storage, expiry_date, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   for (const it of receipt.items || []) {
     const itemId = it.id || `i_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const qtyNum = Math.max(1, Number(it.qty) || 1);
+    const remNum = it.status === 'consumed' || it.status === 'wasted'
+      ? 0
+      : (it.remainingQty !== undefined && it.remainingQty !== null ? Math.max(0, Number(it.remainingQty)) : qtyNum);
+
     stmtItem.run(
       itemId,
       receipt.id,
       (it.janCode || '').trim(),
       it.name || '',
       Number(it.unitPrice) || 0,
-      Math.max(1, Number(it.qty) || 1),
+      qtyNum,
+      remNum,
       it.taxMode || 'inc',
       Number(it.discountVal) || 0,
       it.discountType || 'yen',
@@ -1036,19 +1069,25 @@ const updateReceiptTx = db.transaction((id, receipt) => {
   db.prepare('DELETE FROM items WHERE receipt_id = ?').run(id);
 
   const stmtItem = db.prepare(`
-    INSERT INTO items (id, receipt_id, jan_code, name, unit_price, qty, tax_mode, discount_val, discount_type, category, storage, expiry_date, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO items (id, receipt_id, jan_code, name, unit_price, qty, remaining_qty, tax_mode, discount_val, discount_type, category, storage, expiry_date, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   for (const it of receipt.items || []) {
     const itemId = it.id || `i_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const qtyNum = Math.max(1, Number(it.qty) || 1);
+    const remNum = it.status === 'consumed' || it.status === 'wasted'
+      ? 0
+      : (it.remainingQty !== undefined && it.remainingQty !== null ? Math.max(0, Number(it.remainingQty)) : qtyNum);
+
     stmtItem.run(
       itemId,
       id,
       (it.janCode || '').trim(),
       it.name || '',
       Number(it.unitPrice) || 0,
-      Math.max(1, Number(it.qty) || 1),
+      qtyNum,
+      remNum,
       it.taxMode || 'inc',
       Number(it.discountVal) || 0,
       it.discountType || 'yen',
@@ -1152,14 +1191,31 @@ app.delete('/api/receipts/:id', requireAuth, (req, res) => {
 
 app.patch('/api/receipts/:receiptId/items/:itemId', requireAuth, (req, res) => {
   const { receiptId, itemId } = req.params;
-  const { status } = req.body;
+  const { status, delta } = req.body || {};
+
+  const current = db.prepare('SELECT qty, remaining_qty, status FROM items WHERE id = ? AND receipt_id = ?').get(itemId, receiptId);
+  if (!current) return res.status(404).json({ error: '商品が見つかりません' });
+
+  const baseQty = Math.max(1, Number(current.qty) || 1);
+  const curRem = current.remaining_qty !== null && current.remaining_qty !== undefined ? Number(current.remaining_qty) : baseQty;
+
+  if (typeof delta === 'number' && delta !== 0) {
+    const nextRem = Math.max(0, curRem + delta);
+    const nextStatus = nextRem <= 0 ? 'consumed' : 'active';
+    db.prepare('UPDATE items SET remaining_qty = ?, status = ? WHERE id = ? AND receipt_id = ?')
+      .run(nextRem, nextStatus, itemId, receiptId);
+    broadcastUpdate('receipts');
+    return res.json({ ok: true, remainingQty: nextRem, status: nextStatus });
+  }
+
   if (!['active', 'consumed', 'wasted'].includes(status)) {
     return res.status(400).json({ error: '不正なステータスです' });
   }
-  const info = db.prepare('UPDATE items SET status = ? WHERE id = ? AND receipt_id = ?').run(status, itemId, receiptId);
-  if (info.changes === 0) return res.status(404).json({ error: '商品が見つかりません' });
+  const nextRem = status === 'active' ? baseQty : 0;
+  db.prepare('UPDATE items SET status = ?, remaining_qty = ? WHERE id = ? AND receipt_id = ?')
+    .run(status, nextRem, itemId, receiptId);
   broadcastUpdate('receipts');
-  res.json({ ok: true });
+  res.json({ ok: true, remainingQty: nextRem, status });
 });
 
 app.post('/api/import', requireAdmin, (req, res) => {
