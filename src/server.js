@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { recognizeReceipt } = require('./ocr');
+const { recognizeReceipt, suggestRecipes } = require('./ocr');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -111,11 +111,13 @@ const DEFAULT_SETTINGS = {
   defaultPayment: '現金',
   defaultTaxType: '内税',
   expiryWarnDays: 3,
+  monthlyBudget: 50000,
   ocrEngine: 'transformers',
   ocrMaxSide: Number(process.env.OCR_MAX_IMAGE_SIDE || 1260),
   ocrAutoRun: true,
   discordWebhook: (process.env.DISCORD_WEBHOOK_URL || '').trim(),
-  notifyDays: Number(process.env.NOTIFY_DAYS ?? 3)
+  notifyDays: Number(process.env.NOTIFY_DAYS ?? 3),
+  notifyShopping: false
 };
 
 function getAppSettings() {
@@ -136,6 +138,7 @@ function getPublicSettings() {
     defaultPayment: s.defaultPayment,
     defaultTaxType: s.defaultTaxType,
     expiryWarnDays: Number(s.expiryWarnDays) || 3,
+    monthlyBudget: Math.max(0, Number(s.monthlyBudget) || 0),
     ocrEngine: s.ocrEngine,
     ocrMaxSide: Number(s.ocrMaxSide) || 1260,
     ocrAutoRun: Boolean(s.ocrAutoRun)
@@ -164,7 +167,7 @@ function broadcastUpdate(type = 'all') {
   }
 }
 
-// --- 認証（Webログイン認証 ＆ 管理画面パスワード） ---
+// --- 認証 ---
 function getAppAuthToken() {
   const pw = String(getAppSettings().appPassword || ENV_APP_PASSWORD);
   return crypto.createHash('sha256').update(`receipt-app:${pw}`).digest('hex');
@@ -206,7 +209,7 @@ function requireAdmin(req, res, next) {
   res.status(403).json({ error: '管理画面パスワードの認証が必要です' });
 }
 
-// --- Multer（レシート画像アップロード） ---
+// --- Multer ---
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, UPLOAD_DIR),
   filename: (req, file, cb) => {
@@ -259,7 +262,6 @@ app.post('/api/auth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-// --- 管理画面パスワード認証 API ---
 app.post('/api/admin/login', requireAuth, (req, res) => {
   const { password } = req.body || {};
   const currentPw = String(getAppSettings().adminPassword || ENV_ADMIN_PASSWORD);
@@ -302,6 +304,7 @@ function getStorageStats() {
   const receiptCount = db.prepare('SELECT COUNT(*) AS c FROM receipts').get().c;
   const itemCount = db.prepare('SELECT COUNT(*) AS c FROM items').get().c;
   const stores = db.prepare('SELECT store, COUNT(*) AS count FROM receipts GROUP BY store ORDER BY count DESC').all();
+  const itemNames = db.prepare('SELECT name, COUNT(*) AS count FROM items GROUP BY name ORDER BY count DESC').all();
 
   return {
     dbSizeKB,
@@ -311,7 +314,8 @@ function getStorageStats() {
     uploadSizeMB: (totalUploadBytes / (1024 * 1024)).toFixed(2),
     unusedCount,
     unusedSizeMB: (unusedBytes / (1024 * 1024)).toFixed(2),
-    stores
+    stores,
+    itemNames
   };
 }
 
@@ -331,6 +335,7 @@ app.get('/api/admin/settings', requireAdmin, (req, res) => {
     requireAppAuth: Boolean(s.requireAppAuth),
     discordWebhook: s.discordWebhook || '',
     notifyDays: Number(s.notifyDays ?? 3),
+    notifyShopping: Boolean(s.notifyShopping),
     backups,
     stats: getStorageStats(),
     lanAddresses: getLanAddresses().map((ip) => `http://${ip}:${PORT}`)
@@ -348,11 +353,13 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
   if (typeof body.defaultPayment === 'string') updates.defaultPayment = body.defaultPayment;
   if (body.defaultTaxType === '内税' || body.defaultTaxType === '外税') updates.defaultTaxType = body.defaultTaxType;
   if (body.expiryWarnDays !== undefined) updates.expiryWarnDays = Math.max(0, Number(body.expiryWarnDays) || 3);
+  if (body.monthlyBudget !== undefined) updates.monthlyBudget = Math.max(0, Math.round(Number(body.monthlyBudget) || 0));
   if (body.ocrEngine === 'transformers' || body.ocrEngine === 'tesseract') updates.ocrEngine = body.ocrEngine;
   if (body.ocrMaxSide !== undefined) updates.ocrMaxSide = Math.min(2400, Math.max(480, Number(body.ocrMaxSide) || 1260));
   if (typeof body.ocrAutoRun === 'boolean') updates.ocrAutoRun = body.ocrAutoRun;
   if (typeof body.discordWebhook === 'string') updates.discordWebhook = body.discordWebhook.trim();
   if (body.notifyDays !== undefined) updates.notifyDays = Math.max(0, Number(body.notifyDays) || 3);
+  if (typeof body.notifyShopping === 'boolean') updates.notifyShopping = body.notifyShopping;
 
   const cookiesToSet = [];
   if (typeof body.newAppPassword === 'string' && body.newAppPassword.trim().length > 0) {
@@ -378,7 +385,7 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
-// 店舗名の一括統合（表記ゆれ修正）
+// 店舗名の一括統合
 app.post('/api/admin/merge-stores', requireAdmin, (req, res) => {
   const { fromStore, toStore } = req.body || {};
   if (!fromStore || !toStore || fromStore.trim() === toStore.trim()) {
@@ -386,6 +393,18 @@ app.post('/api/admin/merge-stores', requireAdmin, (req, res) => {
   }
   const info = db.prepare('UPDATE receipts SET store = ? WHERE store = ?').run(toStore.trim(), fromStore.trim());
   broadcastUpdate('receipts');
+  res.json({ ok: true, updated: info.changes });
+});
+
+// 商品名の表記ゆれ一括統合
+app.post('/api/admin/merge-items', requireAdmin, (req, res) => {
+  const { fromName, toName } = req.body || {};
+  if (!fromName || !toName || fromName.trim() === toName.trim()) {
+    return res.status(400).json({ error: '統合元と統合先の商品名を正しく指定してください' });
+  }
+  const info = db.prepare('UPDATE items SET name = ? WHERE name = ?').run(toName.trim(), fromName.trim());
+  db.prepare('UPDATE shopping_list SET name = ? WHERE name = ?').run(toName.trim(), fromName.trim());
+  broadcastUpdate('all');
   res.json({ ok: true, updated: info.changes });
 });
 
@@ -574,7 +593,7 @@ function deleteImageFileIfUnused(imagePath) {
   if (fs.existsSync(full)) fs.unlink(full, () => {});
 }
 
-// --- 画像アップロード & OCR API ---
+// --- 画像アップロード & OCR & レシピ提案 API ---
 app.post('/api/upload', requireAuth, upload.single('image'), (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'ファイルがありません' });
   res.json({ imagePath: `/uploads/${req.file.filename}` });
@@ -603,6 +622,16 @@ app.post('/api/ocr', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[OCR Error]', err);
     res.status(500).json({ error: err.message || 'OCR解析に失敗しました' });
+  }
+});
+
+app.post('/api/recipe-suggest', requireAuth, async (req, res) => {
+  try {
+    const { ingredients } = req.body || {};
+    const result = await suggestRecipes(ingredients);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'レシピ提案に失敗しました' });
   }
 });
 
@@ -656,7 +685,6 @@ app.patch('/api/receipts/:receiptId/items/:itemId', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-// 管理権限が必要なデータ操作
 app.post('/api/import', requireAdmin, (req, res) => {
   const { mode, data } = req.body;
   if (!Array.isArray(data)) return res.status(400).json({ error: 'JSONは配列形式である必要があります' });
@@ -681,19 +709,37 @@ app.delete('/api/receipts', requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
-// --- 買い物リスト API ---
+// --- 買い物リスト API & Discord通知 ---
+async function notifyDiscordMessage(content) {
+  const s = getAppSettings();
+  const webhookUrl = (s.discordWebhook || '').trim();
+  if (!webhookUrl) return;
+  await fetch(webhookUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content })
+  }).catch(() => {});
+}
+
 app.get('/api/shopping', requireAuth, (req, res) => {
   const rows = db.prepare('SELECT * FROM shopping_list ORDER BY checked ASC, created_at DESC').all();
   res.json(rows.map((r) => ({ ...r, checked: Boolean(r.checked) })));
 });
 
-app.post('/api/shopping', requireAuth, (req, res) => {
+app.post('/api/shopping', requireAuth, async (req, res) => {
   const { name, category = 'その他', storage = '冷蔵', qty = 1 } = req.body || {};
   if (!name || !name.trim()) return res.status(400).json({ error: '商品名を入力してください' });
   const id = `s_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+  const cleanName = name.trim();
+  const numQty = Math.max(1, Number(qty) || 1);
+
   db.prepare('INSERT INTO shopping_list (id, name, category, storage, qty, checked) VALUES (?, ?, ?, ?, ?, 0)')
-    .run(id, name.trim(), category, storage, Math.max(1, Number(qty) || 1));
+    .run(id, cleanName, category, storage, numQty);
   broadcastUpdate('shopping');
+
+  if (getAppSettings().notifyShopping) {
+    notifyDiscordMessage(`🛒 **買い物リストに追加**: ${cleanName} ×${numQty}（${category}）`);
+  }
   res.status(201).json({ id });
 });
 
@@ -713,8 +759,16 @@ app.delete('/api/shopping/:id', requireAuth, (req, res) => {
 });
 
 app.delete('/api/shopping', requireAuth, (req, res) => {
-  if (req.query.onlyChecked === '1') db.prepare('DELETE FROM shopping_list WHERE checked = 1').run();
-  else db.prepare('DELETE FROM shopping_list').run();
+  if (req.query.onlyChecked === '1') {
+    const checkedItems = db.prepare('SELECT name, qty FROM shopping_list WHERE checked = 1').all();
+    db.prepare('DELETE FROM shopping_list WHERE checked = 1').run();
+    if (getAppSettings().notifyShopping && checkedItems.length > 0) {
+      const listStr = checkedItems.map((i) => `${i.name}×${i.qty}`).join('、');
+      notifyDiscordMessage(`✅ **買い物完了・リスト消化**: ${listStr}`);
+    }
+  } else {
+    db.prepare('DELETE FROM shopping_list').run();
+  }
   broadcastUpdate('shopping');
   res.json({ ok: true });
 });

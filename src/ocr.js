@@ -206,4 +206,47 @@ async function recognizeReceipt(filePath, preferredEngine = 'auto', options = {}
   return parseWithTransformersJS(filePath, options);
 }
 
+// --- 期限間近食材からの使い切りレシピ提案 ---
+async function suggestRecipes(ingredients = []) {
+  const cleanList = ingredients.map((s) => String(s || '').trim()).filter(Boolean);
+  if (cleanList.length === 0) {
+    throw new Error('食材を1つ以上選択してください');
+  }
+
+  // すでにメモリにVLMがロード済みなら活用（未ロード時は待ち時間を避けて高速ルール提案を使用）
+  if (tfModel && tfProcessor) {
+    try {
+      const prompt = `次の食材を優先的に使い切る家庭料理のレシピを3つ提案してください。
+食材: ${cleanList.join('、')}
+出力形式（簡潔に箇条書き）:
+1. 【料理名】簡単な手順と味付けのポイント（所要時間）`;
+
+      const messages = [{ role: 'user', content: [{ type: 'text', text: prompt }] }];
+      const chatText = tfProcessor.apply_chat_template(messages, { add_generation_prompt: true });
+      const inputs = await tfProcessor(chatText);
+      const generatedIds = await tfModel.generate({ ...inputs, max_new_tokens: 512, do_sample: false });
+      const promptLen = inputs.input_ids.dims.at(-1);
+      const trimmedIds = generatedIds.slice(null, [promptLen, null]);
+      const output = tfProcessor.batch_decode(trimmedIds, { skip_special_tokens: true })[0] || '';
+      if (output.trim()) {
+        return { source: 'ローカルAI (Qwen2.5-VL)', text: output.trim() };
+      }
+    } catch (e) {
+      console.warn('[Recipe AI Fallback]', e.message);
+    }
+  }
+
+  // 高速アレンジ提案（フォールバック）
+  const joined = cleanList.join('・');
+  const text = [
+    `1. 【${joined}の具だくさん炒め】\n   ごま油またはサラダ油で火の通りにくい順に炒め、鶏ガラスープの素・醤油・塩こしょうで調味（約10分）`,
+    `2. 【${joined}のほっこり味噌汁 / コンソメスープ】\n   食べやすい大きさに切って出汁で煮るだけで、複数の余り食材を一度に消費可能（約12分）`,
+    `3. 【${joined}のチーズ焼き / 卵とじ丼】\n   めんつゆでさっと煮て溶き卵でとじるか、耐熱皿に入れてチーズをのせてトースターで焼く（約15分）`
+  ].join('\n\n');
+
+  return { source: 'クイック献立提案', text };
+}
+
+module.exports = { recognizeReceipt, suggestRecipes };
+
 module.exports = { recognizeReceipt };
