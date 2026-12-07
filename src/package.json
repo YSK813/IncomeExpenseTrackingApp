@@ -7,6 +7,7 @@
         "start": "node server.js"
     },
     "dependencies": {
+        "@huggingface/transformers": "^4.3.2",
         "better-sqlite3": "^11.7.0",
         "dotenv": "^16.4.7",
         "express": "^4.21.2",
