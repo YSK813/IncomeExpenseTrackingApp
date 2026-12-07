@@ -571,7 +571,8 @@ app.post('/api/recurring', requireAdmin, (req, res) => {
   const { title, store, amount, dayOfMonth = 1, payer = '自分', paymentMethod = 'クレジットカード', category = '固定費・サブスク' } = req.body || {};
   if (!title || !amount) return res.status(400).json({ error: '項目名と金額は必須です' });
   const id = `rec_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-  const dom = Math.min(28, Math.max(1, Number(dayOfMonth) || 1));
+  // 1〜31の整数のみ許可
+  const dom = Math.min(31, Math.max(1, Math.round(Number(dayOfMonth)) || 1));
   db.prepare(`
     INSERT INTO recurring_expenses (id, title, store, amount, day_of_month, payer, payment_method, category, active, last_posted_ym)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, '')
@@ -598,6 +599,8 @@ app.delete('/api/recurring/:id', requireAdmin, (req, res) => {
 function processRecurringExpenses(forceNow = false) {
   const today = getTodayJST(); // YYYY-MM-DD
   const ym = today.slice(0, 7);
+  const [yNum, mNum] = ym.split('-').map(Number);
+  const lastDayOfMonth = new Date(Date.UTC(yNum, mNum, 0)).getUTCDate();
   const currentDay = Number(today.slice(8, 10));
 
   const rules = db.prepare('SELECT * FROM recurring_expenses WHERE active = 1').all();
@@ -605,9 +608,12 @@ function processRecurringExpenses(forceNow = false) {
 
   for (const r of rules) {
     if (r.last_posted_ym === ym) continue;
-    if (!forceNow && currentDay < r.day_of_month) continue;
 
-    const postDate = `${ym}-${String(r.day_of_month).padStart(2, '0')}`;
+    // 31日指定などでその月に該当する日がない場合は、その月の最終日に補正
+    const targetDay = Math.min(lastDayOfMonth, Math.max(1, Number(r.day_of_month) || 1));
+    if (!forceNow && currentDay < targetDay) continue;
+
+    const postDate = `${ym}-${String(targetDay).padStart(2, '0')}`;
     const receiptId = `r_auto_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
 
     insertReceiptTx({

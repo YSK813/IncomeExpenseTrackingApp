@@ -437,6 +437,57 @@
       cursor: pointer;
       padding: 0;
     }
+    .tag-chip .move-btn {
+      border: none;
+      background: #e5e7eb;
+      color: var(--text);
+      font-size: 0.7rem;
+      font-weight: 700;
+      border-radius: 4px;
+      padding: 1px 5px;
+      cursor: pointer;
+    }
+    .tag-chip .move-btn:hover:not(:disabled) {
+      background: #dbeafe;
+      color: var(--primary);
+    }
+    .tag-chip .move-btn:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
+    .tag-chip.dragging {
+      opacity: 0.45;
+      border-style: dashed;
+    }
+    .input-with-suffix {
+      display: flex;
+      align-items: stretch;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #fff;
+      overflow: hidden;
+    }
+    .input-with-suffix:focus-within {
+      outline: 2px solid #93c5fd;
+      border-color: var(--primary);
+    }
+    .input-with-suffix input {
+      border: none;
+      outline: none;
+      border-radius: 0;
+      text-align: right;
+      padding-right: 4px;
+    }
+    .input-with-suffix .suffix {
+      display: flex;
+      align-items: center;
+      padding: 0 10px 0 4px;
+      font-size: 0.88rem;
+      font-weight: 700;
+      color: var(--muted);
+      background: #fff;
+      user-select: none;
+    }
 
     .toast {
       position: fixed;
@@ -944,7 +995,10 @@
             <div class="grid-3" style="margin-bottom:6px;">
               <input type="text" id="rec-title" placeholder="項目名（例: ネット回線）" />
               <input type="number" id="rec-amount" min="1" placeholder="月額（円）" />
-              <input type="number" id="rec-day" min="1" max="28" value="25" placeholder="計上日(1〜28)" />
+              <div class="input-with-suffix">
+                <input type="number" id="rec-day" min="1" max="31" step="1" value="25" placeholder="1〜31" oninput="clampRecDayInput(this)" onblur="clampRecDayInput(this, true)" />
+                <span class="suffix">日</span>
+              </div>
             </div>
             <div class="grid-3" style="margin-bottom:8px;">
               <select id="rec-payer"></select>
@@ -2794,8 +2848,19 @@
         .map((p, idx) => `<span class="tag-chip">${esc(p)} <button onclick="removeMasterTag('payers', ${idx})">×</button></span>`).join('');
       document.getElementById('adm-stor-tags').innerHTML = adminDraft.storages
         .map((s, idx) => `<span class="tag-chip">${esc(s)} <button onclick="removeMasterTag('storages', ${idx})">×</button></span>`).join('');
+      const catLen = adminDraft.categories.length;
       document.getElementById('adm-cat-tags').innerHTML = adminDraft.categories
-        .map((c, idx) => `<span class="tag-chip">${esc(c)} <button onclick="removeMasterTag('categories', ${idx})">×</button></span>`).join('');
+        .map((c, idx) => `
+          <span class="tag-chip" draggable="true"
+            ondragstart="onCatDragStart(event, ${idx})"
+            ondragover="event.preventDefault()"
+            ondrop="onCatDrop(event, ${idx})"
+            ondragend="this.classList.remove('dragging')">
+            <button type="button" class="move-btn" title="前へ移動" ${idx === 0 ? 'disabled' : ''} onclick="moveMasterTag('categories', ${idx}, -1)">◀</button>
+            <span>${esc(c)}</span>
+            <button type="button" class="move-btn" title="後ろへ移動" ${idx === catLen - 1 ? 'disabled' : ''} onclick="moveMasterTag('categories', ${idx}, 1)">▶</button>
+            <button type="button" title="削除" onclick="removeMasterTag('categories', ${idx})">×</button>
+          </span>`).join('');
       document.getElementById('adm-pay-tags').innerHTML = adminDraft.paymentMethods
         .map((p, idx) => `<span class="tag-chip">${esc(p)} <button onclick="removeMasterTag('paymentMethods', ${idx})">×</button></span>`).join('');
 
@@ -2868,6 +2933,73 @@
             </div>`).join('');
 
       document.getElementById('adm-req-auth').checked = Boolean(adminDraft.requireAppAuth);
+    }
+
+    let draggingCatIdx = null;
+
+    function onCatDragStart(event, idx) {
+      draggingCatIdx = idx;
+      event.currentTarget.classList.add('dragging');
+      event.dataTransfer.effectAllowed = 'move';
+    }
+
+    function onCatDrop(event, targetIdx) {
+      event.preventDefault();
+      if (draggingCatIdx === null || draggingCatIdx === targetIdx || !adminDraft) return;
+      const list = adminDraft.categories;
+      const [moved] = list.splice(draggingCatIdx, 1);
+      list.splice(targetIdx, 0, moved);
+      draggingCatIdx = null;
+      renderAdminForm();
+    }
+
+    function moveMasterTag(key, idx, delta) {
+      if (!adminDraft || !Array.isArray(adminDraft[key])) return;
+      const newIdx = idx + delta;
+      if (newIdx < 0 || newIdx >= adminDraft[key].length) return;
+      const list = adminDraft[key];
+      const [item] = list.splice(idx, 1);
+      list.splice(newIdx, 0, item);
+      renderAdminForm();
+    }
+
+    function clampRecDayInput(el, fillDefault = false) {
+      const raw = el.value.replace(/[^\d]/g, '');
+      if (raw === '') {
+        el.value = fillDefault ? '1' : '';
+        return;
+      }
+      let num = Math.floor(Number(raw));
+      if (num > 31) num = 31;
+      if (num < 1 && fillDefault) num = 1;
+      el.value = num >= 1 ? String(num) : '';
+    }
+
+    async function addRecurringRule() {
+      const title = document.getElementById('rec-title').value.trim();
+      const amount = Number(document.getElementById('rec-amount').value);
+      const dayRaw = Math.round(Number(document.getElementById('rec-day').value));
+      if (!title || !amount) return showToast('項目名と月額を入力してください');
+      if (!Number.isInteger(dayRaw) || dayRaw < 1 || dayRaw > 31) {
+        return showToast('計上日は1〜31の間で指定してください');
+      }
+
+      const res = await fetch('/api/recurring', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title,
+          amount,
+          dayOfMonth: dayRaw,
+          payer: document.getElementById('rec-payer').value,
+          paymentMethod: document.getElementById('rec-pay').value
+        })
+      });
+      if (!res.ok) return showToast('固定費の追加に失敗しました');
+      document.getElementById('rec-title').value = '';
+      document.getElementById('rec-amount').value = '';
+      await loadAdminDetails();
+      showToast(`毎月${dayRaw}日の固定費を追加しました`);
     }
 
     function addMasterTag(key, inputId) {
