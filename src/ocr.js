@@ -44,14 +44,14 @@ async function getTransformersEngine() {
   return { processor: tfProcessor, model: tfModel, modelId };
 }
 
-function normalizeParsedData(parsed, engineName, rawText = '') {
+function normalizeParsedData(parsed, engineName, rawText = '', activeCategories = CATEGORIES, activePayments = PAYMENT_METHODS) {
   const numOrNull = (v) => (v === null || v === undefined || v === '' || isNaN(Number(v)) ? null : Math.round(Number(v)));
 
   return {
     engine: engineName,
     date: /^\d{4}-\d{2}-\d{2}$/.test(parsed.date || '') ? parsed.date : '',
     store: (parsed.store || '').trim(),
-    paymentMethod: PAYMENT_METHODS.includes(parsed.paymentMethod) ? parsed.paymentMethod : '現金',
+    paymentMethod: activePayments.includes(parsed.paymentMethod) ? parsed.paymentMethod : (activePayments[0] || '現金'),
     overallDiscount: Math.max(0, Math.round(Number(parsed.overallDiscount) || 0)),
     overallDiscountReason: (parsed.overallDiscountReason || '').trim(),
     taxType: parsed.taxType === '外税' ? '外税' : '内税',
@@ -67,14 +67,13 @@ function normalizeParsedData(parsed, engineName, rawText = '') {
       taxMode: ['inc', 'ex8', 'ex10'].includes(it.taxMode) ? it.taxMode : 'inc',
       discountVal: Math.max(0, Number(it.discountVal) || 0),
       discountType: it.discountType === 'percent' ? 'percent' : 'yen',
-      category: CATEGORIES.includes(it.category) ? it.category : 'その他',
+      category: activeCategories.includes(it.category) ? it.category : (activeCategories[activeCategories.length - 1] || 'その他'),
       storage: STORAGES.includes(it.storage) ? it.storage : '冷蔵'
     })).filter((it) => it.name),
     rawText
   };
 }
 
-// recognizeReceipt と runTransformersInference のシグネチャのみ以下のように更新
 async function runTransformersInference(filePath, options = {}) {
   const { RawImage } = await import('@huggingface/transformers');
   const { processor, model, modelId } = await getTransformersEngine();
@@ -162,46 +161,115 @@ async function runTransformersInference(filePath, options = {}) {
   return normalizeParsedData(parsed, `transformers.js (${modelId})`, rawOutput, activeCategories, activePayments);
 }
 
-// normalizeParsedData もカスタムマスタを受け取れるように拡張
-function normalizeParsedData(parsed, engineName, rawText = '', activeCategories = CATEGORIES, activePayments = PAYMENT_METHODS) {
-  const numOrNull = (v) => (v === null || v === undefined || v === '' || isNaN(Number(v)) ? null : Math.round(Number(v)));
-
-  return {
-    engine: engineName,
-    date: /^\d{4}-\d{2}-\d{2}$/.test(parsed.date || '') ? parsed.date : '',
-    store: (parsed.store || '').trim(),
-    paymentMethod: activePayments.includes(parsed.paymentMethod) ? parsed.paymentMethod : (activePayments[0] || '現金'),
-    overallDiscount: Math.max(0, Math.round(Number(parsed.overallDiscount) || 0)),
-    overallDiscountReason: (parsed.overallDiscountReason || '').trim(),
-    taxType: parsed.taxType === '外税' ? '外税' : '内税',
-    tax8Base: numOrNull(parsed.tax8Base),
-    tax8Amount: numOrNull(parsed.tax8Amount),
-    tax10Base: numOrNull(parsed.tax10Base),
-    tax10Amount: numOrNull(parsed.tax10Amount),
-    total: numOrNull(parsed.total),
-    items: (parsed.items || []).map((it) => ({
-      name: String(it.name || '').trim(),
-      unitPrice: Math.max(0, Number(it.unitPrice) || 0),
-      qty: Math.max(1, Number(it.qty) || 1),
-      taxMode: ['inc', 'ex8', 'ex10'].includes(it.taxMode) ? it.taxMode : 'inc',
-      discountVal: Math.max(0, Number(it.discountVal) || 0),
-      discountType: it.discountType === 'percent' ? 'percent' : 'yen',
-      category: activeCategories.includes(it.category) ? it.category : (activeCategories[activeCategories.length - 1] || 'その他'),
-      storage: STORAGES.includes(it.storage) ? it.storage : '冷蔵'
-    })).filter((it) => it.name),
-    rawText
-  };
-}
-
 function parseWithTransformersJS(filePath, options = {}) {
   const task = () => runTransformersInference(filePath, options);
   inferenceQueue = inferenceQueue.then(task, task);
   return inferenceQueue;
 }
 
+// --- フォールバック用 Tesseract.js ---
+let tesseractWorker = null;
+
+async function parseWithTesseract(filePath, options = {}) {
+  if (!tesseractWorker) {
+    const cachePath = path.join(__dirname, 'tessdata');
+    fs.mkdirSync(cachePath, { recursive: true });
+    tesseractWorker = await createWorker(['eng', 'jpn'], 1, { cachePath });
+  }
+  const { data } = await tesseractWorker.recognize(filePath);
+  const rawText = data.text || '';
+  const lines = rawText.split('\n').map((l) => l.trim()).filter(Boolean);
+
+  let date = '';
+  for (const line of lines) {
+    const m = line.match(/(20\d{2})\s*[\/\-年.]\s*(\d{1,2})\s*[\/\-月.]\s*(\d{1,2})/);
+    if (m) {
+      date = `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+      break;
+    }
+  }
+
+  let store = '';
+  for (const line of lines.slice(0, 6)) {
+    if (/^(TEL|電話|領収|レシート|登録番号|T\d{13}|20\d{2})/i.test(line)) continue;
+    if (/^[\d\-\s:\/¥\\]+$/.test(line)) continue;
+    if (line.length >= 2) { store = line; break; }
+  }
+
+  let paymentMethod = '現金';
+  if (/PayPay|楽天ペイ|d払い|au\s*PAY|メルペイ|バーコード/i.test(rawText)) paymentMethod = 'PayPay・QR決済';
+  else if (/クレジット|VISA|Master|JCB|AMEX|一括/i.test(rawText)) paymentMethod = 'クレジットカード';
+  else if (/Suica|PASMO|ICOCA|iD|QUICPay|WAON|nanaco|楽天Edy/i.test(rawText)) paymentMethod = '電子マネー・交通系IC';
+
+  const taxType = /外税|税別/.test(rawText) && !/内税/.test(rawText) ? '外税' : '内税';
+
+  let tax8Base = null, tax8Amount = null, tax10Base = null, tax10Amount = null;
+  let overallDiscount = 0;
+  let overallDiscountReason = '';
+  let total = null;
+  const items = [];
+
+  for (const line of lines) {
+    const m8 = line.match(/8%\s*(?:対象|課税)[^\d]*([0-9,]+)/);
+    if (m8) tax8Base = Number(m8[1].replace(/,/g, ''));
+    const t8 = line.match(/(?:内|外)?(?:消費税|税)[^\d]*8%[^\d]*([0-9,]+)/) || line.match(/8%[^\d]*(?:内|外)?(?:消費税|税)[^\d]*([0-9,]+)/);
+    if (t8) tax8Amount = Number(t8[1].replace(/,/g, ''));
+
+    const m10 = line.match(/10%\s*(?:対象|課税)[^\d]*([0-9,]+)/);
+    if (m10) tax10Base = Number(m10[1].replace(/,/g, ''));
+    const t10 = line.match(/(?:内|外)?(?:消費税|税)[^\d]*10%[^\d]*([0-9,]+)/) || line.match(/10%[^\d]*(?:内|外)?(?:消費税|税)[^\d]*([0-9,]+)/);
+    if (t10) tax10Amount = Number(t10[1].replace(/,/g, ''));
+
+    if (/(クーポン|全体割引|合計割引|会員割引|特別割引|ポイント利用)/.test(line)) {
+      const dm = line.match(/[-−▲]?\s*[¥\\￥]?\s*([0-9,]{1,6})\s*円?/);
+      if (dm) {
+        overallDiscount += Number(dm[1].replace(/,/g, ''));
+        const reasonPart = line.replace(/[-−▲¥\\￥0-9,円\s]+/g, ' ').trim();
+        if (reasonPart) overallDiscountReason = overallDiscountReason ? `${overallDiscountReason} / ${reasonPart}` : reasonPart;
+      }
+      continue;
+    }
+
+    if (/合計/.test(line) && !/小計/.test(line)) {
+      const tm = line.match(/[¥\\￥]?\s*([0-9,]{2,7})\s*円?/);
+      if (tm) total = Number(tm[1].replace(/,/g, ''));
+      continue;
+    }
+
+    if (/(小計|合計|お買上|お預り|お釣|消費税|内税|外税|対象|ポイント)/.test(line)) continue;
+    const m = line.match(/^(.+?)\s+[¥\\￥]?\s*([0-9,]{2,6})\s*(円|[*※軽外内])?$/);
+    if (!m) continue;
+    const name = m[1].replace(/^[*※軽\s]+/, '').trim();
+    const price = Number(m[2].replace(/,/g, ''));
+    if (name && price > 0 && price <= 200000 && !/^\d+$/.test(name)) {
+      items.push({
+        name,
+        unitPrice: price,
+        qty: 1,
+        taxMode: /[*※軽]/.test(m[3] || '') ? 'ex8' : 'inc',
+        discountVal: 0,
+        discountType: 'yen',
+        category: 'その他',
+        storage: '冷蔵'
+      });
+    }
+  }
+
+  const activeCategories = Array.isArray(options.categories) && options.categories.length > 0 ? options.categories : CATEGORIES;
+  const activePayments = Array.isArray(options.paymentMethods) && options.paymentMethods.length > 0 ? options.paymentMethods : PAYMENT_METHODS;
+
+  return normalizeParsedData(
+    { date, store, paymentMethod, overallDiscount, overallDiscountReason, taxType, tax8Base, tax8Amount, tax10Base, tax10Amount, total, items },
+    'tesseract (fallback)',
+    rawText,
+    activeCategories,
+    activePayments
+  );
+}
+
 async function recognizeReceipt(filePath, preferredEngine = 'auto', options = {}) {
   if (preferredEngine === 'tesseract') {
-    return parseWithTesseract(filePath);
+    return parseWithTesseract(filePath, options);
   }
   return parseWithTransformersJS(filePath, options);
 }
@@ -213,7 +281,6 @@ async function suggestRecipes(ingredients = []) {
     throw new Error('食材を1つ以上選択してください');
   }
 
-  // すでにメモリにVLMがロード済みなら活用（未ロード時は待ち時間を避けて高速ルール提案を使用）
   if (tfModel && tfProcessor) {
     try {
       const prompt = `次の食材を優先的に使い切る家庭料理のレシピを3つ提案してください。
@@ -236,7 +303,6 @@ async function suggestRecipes(ingredients = []) {
     }
   }
 
-  // 高速アレンジ提案（フォールバック）
   const joined = cleanList.join('・');
   const text = [
     `1. 【${joined}の具だくさん炒め】\n   ごま油またはサラダ油で火の通りにくい順に炒め、鶏ガラスープの素・醤油・塩こしょうで調味（約10分）`,
@@ -248,5 +314,3 @@ async function suggestRecipes(ingredients = []) {
 }
 
 module.exports = { recognizeReceipt, suggestRecipes };
-
-module.exports = { recognizeReceipt };
