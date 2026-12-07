@@ -1,0 +1,1065 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>レシート＆賞味期限メモ</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --text: #1f2937;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --danger: #dc2626;
+      --warn: #d97706;
+      --success: #16a34a;
+      --radius: 10px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Meiryo", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      background: var(--primary);
+      color: #fff;
+      padding: 14px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.12);
+    }
+    header h1 { margin: 0; font-size: 1.1rem; }
+    .header-actions { display: flex; gap: 8px; }
+    .btn {
+      border: 1px solid transparent;
+      border-radius: 7px;
+      padding: 7px 12px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-outline { background: #fff; color: var(--text); border-color: var(--border); }
+    .btn-outline:hover { background: #f3f4f6; }
+    .btn-header { background: rgba(255,255,255,0.18); color: #fff; border-color: rgba(255,255,255,0.35); }
+    .btn-header:hover { background: rgba(255,255,255,0.28); }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .btn-success { background: var(--success); color: #fff; }
+    .btn-warn { background: var(--warn); color: #fff; }
+    .btn-sm { padding: 4px 8px; font-size: 0.78rem; }
+
+    nav.tabs {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      background: #fff;
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 56px;
+      z-index: 15;
+    }
+    nav.tabs button {
+      border: none;
+      background: none;
+      padding: 12px 4px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+      border-bottom: 3px solid transparent;
+    }
+    nav.tabs button.active {
+      color: var(--primary);
+      border-bottom-color: var(--primary);
+    }
+
+    main { max-width: 900px; margin: 16px auto 60px; padding: 0 12px; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    .card {
+      background: var(--card);
+      border-radius: var(--radius);
+      padding: 16px;
+      margin-bottom: 14px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+      border: 1px solid var(--border);
+    }
+    .card h2 { margin: 0 0 12px; font-size: 1.05rem; }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    @media (max-width: 640px) {
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+    }
+
+    label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 3px; font-weight: 600; }
+    input, select, textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.92rem;
+      background: #fff;
+    }
+    input:focus, select:focus, textarea:focus { outline: 2px solid #93c5fd; border-color: var(--primary); }
+
+    .item-row {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      margin-bottom: 10px;
+      background: #fafafa;
+    }
+    .item-row-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: var(--muted);
+    }
+    .quick-days { display: flex; gap: 4px; margin-top: 4px; flex-wrap: wrap; }
+    .quick-days button {
+      font-size: 0.72rem;
+      padding: 2px 6px;
+      border: 1px solid var(--border);
+      background: #fff;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .quick-days button:hover { background: #e0e7ff; }
+
+    .total-box {
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      border-radius: 8px;
+      padding: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin: 12px 0;
+    }
+    .total-amount { font-size: 1.4rem; font-weight: 800; color: var(--primary); }
+
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .stat-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px;
+      text-align: center;
+    }
+    .stat-card .label { font-size: 0.78rem; color: var(--muted); }
+    .stat-card .val { font-size: 1.25rem; font-weight: 800; margin-top: 2px; }
+
+    .month-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+    }
+    .badge-danger { background: #fee2e2; color: #b91c1c; }
+    .badge-warn { background: #fef3c7; color: #b45309; }
+    .badge-ok { background: #dcfce7; color: #15803d; }
+    .badge-gray { background: #e5e7eb; color: #374151; }
+    .badge-blue { background: #dbeafe; color: #1d4ed8; }
+
+    .bar-row { margin-bottom: 8px; }
+    .bar-label { display: flex; justify-content: space-between; font-size: 0.84rem; margin-bottom: 3px; }
+    .bar-track { height: 10px; background: #e5e7eb; border-radius: 999px; overflow: hidden; }
+    .bar-fill { height: 100%; background: var(--primary); border-radius: 999px; }
+
+    .receipt-item-line {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.88rem;
+      padding: 4px 0;
+      border-bottom: 1px dashed var(--border);
+    }
+    .receipt-item-line:last-child { border-bottom: none; }
+
+    .expiry-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .expiry-row:last-child { border-bottom: none; }
+
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.45);
+      z-index: 50;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: #fff;
+      border-radius: 12px;
+      max-width: 480px;
+      width: 100%;
+      padding: 18px;
+      max-height: 90vh;
+      overflow-y: auto;
+    }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #111827;
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 0.88rem;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s;
+      z-index: 100;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>レシート＆賞味期限メモ</h1>
+    <div class="header-actions">
+      <button class="btn btn-header btn-sm" onclick="loadData(true)">更新</button>
+      <button class="btn btn-header btn-sm" onclick="openDataModal()">データ管理</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="active" data-tab="entry" onclick="switchTab('entry')">入力</button>
+    <button data-tab="history" onclick="switchTab('history')">履歴</button>
+    <button data-tab="expiry" onclick="switchTab('expiry')">賞味期限</button>
+    <button data-tab="stats" onclick="switchTab('stats')">統計・ロス</button>
+  </nav>
+
+  <main>
+    <!-- 1. レシート入力 -->
+    <section id="tab-entry" class="tab-panel active">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <h2 id="form-title" style="margin:0;">レシートを登録</h2>
+          <button id="cancel-edit-btn" class="btn btn-outline btn-sm" style="display:none;" onclick="resetForm()">編集をキャンセル</button>
+        </div>
+
+        <div class="grid-2" style="margin-bottom:12px;">
+          <div>
+            <label for="f-date">購入日</label>
+            <input type="date" id="f-date" />
+          </div>
+          <div>
+            <label for="f-store">店舗名</label>
+            <input type="text" id="f-store" list="store-list" placeholder="例: ゲンキー、スーパー〇〇" />
+            <datalist id="store-list"></datalist>
+          </div>
+        </div>
+
+        <datalist id="item-list"></datalist>
+        <div id="items-container"></div>
+
+        <button class="btn btn-outline" style="width:100%; margin-bottom:10px;" onclick="addItemRow()">＋ 商品を追加</button>
+
+        <div class="total-box">
+          <div>
+            <div style="font-size:0.8rem; color:var(--muted);">自動計算合計</div>
+            <div class="total-amount" id="calc-total">¥0</div>
+          </div>
+          <div style="min-width:170px;">
+            <label for="f-manual-total">合計金額の手動調整（任意）</label>
+            <input type="number" id="f-manual-total" placeholder="端数ズレ時のみ入力" />
+          </div>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <label for="f-memo">メモ（任意）</label>
+          <input type="text" id="f-memo" placeholder="特売日、ポイント利用など" />
+        </div>
+
+        <button class="btn btn-primary" style="width:100%; padding:11px;" onclick="saveReceipt()">この内容で保存する</button>
+      </div>
+    </section>
+
+    <!-- 2. レシート履歴 -->
+    <section id="tab-history" class="tab-panel">
+      <div class="card">
+        <div class="month-bar">
+          <div style="display:flex; gap:6px; align-items:center;">
+            <button class="btn btn-outline btn-sm" onclick="changeMonth(-1)">◀ 前月</button>
+            <strong id="history-month-label" style="min-width:95px; text-align:center;"></strong>
+            <button class="btn btn-outline btn-sm" onclick="changeMonth(1)">次月 ▶</button>
+            <button class="btn btn-outline btn-sm" onclick="toggleAllPeriod()" id="all-period-btn">全期間</button>
+          </div>
+        </div>
+
+        <div class="grid-2" style="margin-bottom:10px;">
+          <input type="text" id="h-search" placeholder="店舗名・商品名で検索..." oninput="renderHistory()" />
+          <select id="h-category" onchange="renderHistory()">
+            <option value="">すべてのカテゴリ</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="summary-grid" id="history-summary"></div>
+      <div class="card" id="history-category-bars"></div>
+      <div id="history-list"></div>
+    </section>
+
+    <!-- 3. 賞味期限管理 -->
+    <section id="tab-expiry" class="tab-panel">
+      <div class="card">
+        <div class="grid-2">
+          <div>
+            <label>保管場所</label>
+            <select id="e-storage" onchange="renderExpiry()">
+              <option value="">すべて</option>
+              <option value="冷蔵">冷蔵</option>
+              <option value="冷凍">冷凍</option>
+              <option value="常温">常温</option>
+            </select>
+          </div>
+          <div>
+            <label>表示ステータス</label>
+            <select id="e-status" onchange="renderExpiry()">
+              <option value="active">未消費のみ</option>
+              <option value="all">すべて表示</option>
+              <option value="consumed">消費済み</option>
+              <option value="wasted">廃棄済み</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="card" id="expiry-list"></div>
+    </section>
+
+    <!-- 4. 統計・ロス -->
+    <section id="tab-stats" class="tab-panel">
+      <div class="summary-grid" id="stats-summary"></div>
+      <div class="card" id="stats-category"></div>
+      <div class="card" id="stats-wasted-list"></div>
+    </section>
+  </main>
+
+  <!-- データ管理モーダル -->
+  <div id="data-modal" class="modal-backdrop" onclick="if(event.target===this) closeDataModal()">
+    <div class="modal">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h2 style="margin:0;">データ管理</h2>
+        <button class="btn btn-outline btn-sm" onclick="closeDataModal()">閉じる</button>
+      </div>
+      <div style="display:grid; gap:10px;">
+        <button class="btn btn-outline" onclick="exportCSV()">CSV出力（Excel対応）</button>
+        <button class="btn btn-outline" onclick="exportJSON()">JSONバックアップを保存</button>
+        <div style="border-top:1px solid var(--border); padding-top:10px;">
+          <label>JSONバックアップから復元</label>
+          <select id="import-mode" style="margin-bottom:6px;">
+            <option value="merge">既存データとマージ（統合）</option>
+            <option value="overwrite">既存データを上書き</option>
+          </select>
+          <input type="file" id="import-file" accept=".json" onchange="importJSON(event)" />
+        </div>
+        <div style="border-top:1px solid var(--border); padding-top:10px; display:flex; gap:8px;">
+          <button class="btn btn-outline" style="flex:1;" onclick="addSampleData()">サンプル追加</button>
+          <button class="btn btn-danger" style="flex:1;" onclick="resetAllData()">全データ削除</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const CATEGORIES = ['生鮮・精肉・鮮魚', '野菜・果物', '乳製品・卵', '加工食品・冷凍', '飲料・酒', 'パン・穀物', 'お菓子・デザート', '調味料', '日用品', 'その他'];
+    const STORAGES = ['冷蔵', '冷凍', '常温'];
+
+    let receipts = [];
+    let editingId = null;
+    let selectedMonth = todayStr().slice(0, 7);
+    let showAllPeriod = false;
+
+    function todayStr() {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function addDays(dateStr, days) {
+      const base = dateStr ? new Date(dateStr + 'T00:00:00') : new Date();
+      base.setDate(base.getDate() + days);
+      return `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}-${String(base.getDate()).padStart(2, '0')}`;
+    }
+
+    function diffDays(targetStr) {
+      const today = new Date(todayStr() + 'T00:00:00');
+      const target = new Date(targetStr + 'T00:00:00');
+      return Math.round((target - today) / 86400000);
+    }
+
+    function esc(str) {
+      return String(str ?? '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+
+    function yen(n) {
+      return '¥' + Math.round(Number(n) || 0).toLocaleString('ja-JP');
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      setTimeout(() => el.classList.remove('show'), 2200);
+    }
+
+    function calcItemSubtotal(item) {
+      const qty = Math.max(1, Number(item.qty) || 1);
+      const unit = Math.max(0, Number(item.unitPrice) || 0);
+      let base = qty * unit;
+      const disc = Math.max(0, Number(item.discountVal) || 0);
+      if (item.discountType === 'percent') {
+        base = Math.round(base * (1 - Math.min(100, disc) / 100));
+      } else {
+        base = Math.max(0, base - disc);
+      }
+      if (item.taxMode === 'ex8') return Math.floor(base * 1.08);
+      if (item.taxMode === 'ex10') return Math.floor(base * 1.10);
+      return base;
+    }
+
+    function getReceiptTotal(r) {
+      if (r.manualTotal !== '' && r.manualTotal !== null && r.manualTotal !== undefined && !isNaN(Number(r.manualTotal))) {
+        return Number(r.manualTotal);
+      }
+      return (r.items || []).reduce((sum, it) => sum + calcItemSubtotal(it), 0);
+    }
+
+    // --- サーバー通信 ---
+    async function loadData(notify = false) {
+      try {
+        const res = await fetch('/api/receipts');
+        if (!res.ok) throw new Error();
+        receipts = await res.json();
+        updateDatalists();
+        renderAll();
+        if (notify) showToast('最新データを読み込みました');
+      } catch {
+        showToast('サーバーからの取得に失敗しました');
+      }
+    }
+
+    function getProductHistoryMap() {
+      const map = new Map();
+      // 古い順に走査して最新情報で上書き
+      [...receipts].reverse().forEach((r) => {
+        (r.items || []).forEach((it) => {
+          if (!it.name) return;
+          let shelfDays = null;
+          if (r.date && it.expiryDate) {
+            const d1 = new Date(r.date + 'T00:00:00');
+            const d2 = new Date(it.expiryDate + 'T00:00:00');
+            const diff = Math.round((d2 - d1) / 86400000);
+            if (diff >= 0 && diff <= 1000) shelfDays = diff;
+          }
+          map.set(it.name, {
+            unitPrice: it.unitPrice,
+            category: it.category,
+            storage: it.storage,
+            taxMode: it.taxMode,
+            shelfDays
+          });
+        });
+      });
+      return map;
+    }
+
+    function updateDatalists() {
+      const stores = [...new Set(receipts.map((r) => r.store).filter(Boolean))];
+      document.getElementById('store-list').innerHTML = stores.map((s) => `<option value="${esc(s)}">`).join('');
+
+      const prodMap = getProductHistoryMap();
+      document.getElementById('item-list').innerHTML = [...prodMap.keys()].map((n) => `<option value="${esc(n)}">`).join('');
+
+      const catSelect = document.getElementById('h-category');
+      const cur = catSelect.value;
+      catSelect.innerHTML = '<option value="">すべてのカテゴリ</option>' +
+        CATEGORIES.map((c) => `<option value="${c}">${c}</option>`).join('');
+      catSelect.value = cur;
+    }
+
+    // --- タブ切り替え ---
+    function switchTab(name) {
+      document.querySelectorAll('nav.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+      document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${name}`));
+      renderAll();
+    }
+
+    // --- 入力フォーム ---
+    function addItemRow(data = {}) {
+      const container = document.getElementById('items-container');
+      const idx = container.children.length + 1;
+      const div = document.createElement('div');
+      div.className = 'item-row';
+      div.dataset.id = data.id || `i_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      div.dataset.status = data.status || 'active';
+
+      div.innerHTML = `
+        <div class="item-row-header">
+          <span>商品 #${idx} <span class="row-subtotal" style="color:var(--primary); margin-left:6px;">¥0</span></span>
+          <button type="button" class="btn btn-outline btn-sm" onclick="removeItemRow(this)">削除</button>
+        </div>
+        <div class="grid-3" style="margin-bottom:8px;">
+          <div>
+            <label>商品名</label>
+            <input type="text" class="i-name" list="item-list" value="${esc(data.name || '')}" placeholder="例: 牛乳 1L" onchange="applyAutocomplete(this)" />
+          </div>
+          <div>
+            <label>単価（円）</label>
+            <input type="number" class="i-price" min="0" value="${data.unitPrice ?? ''}" placeholder="198" oninput="updateFormTotal()" />
+          </div>
+          <div>
+            <label>数量</label>
+            <input type="number" class="i-qty" min="1" value="${data.qty ?? 1}" oninput="updateFormTotal()" />
+          </div>
+        </div>
+        <div class="grid-3" style="margin-bottom:8px;">
+          <div>
+            <label>税率区分</label>
+            <select class="i-tax" onchange="updateFormTotal()">
+              <option value="inc" ${data.taxMode === 'inc' ? 'selected' : ''}>税込</option>
+              <option value="ex8" ${data.taxMode === 'ex8' ? 'selected' : ''}>税抜 8%</option>
+              <option value="ex10" ${data.taxMode === 'ex10' ? 'selected' : ''}>税抜 10%</option>
+            </select>
+          </div>
+          <div>
+            <label>値引き</label>
+            <div style="display:flex; gap:4px;">
+              <input type="number" class="i-disc-val" min="0" value="${data.discountVal ?? 0}" oninput="updateFormTotal()" />
+              <select class="i-disc-type" style="width:72px;" onchange="updateFormTotal()">
+                <option value="yen" ${data.discountType !== 'percent' ? 'selected' : ''}>円引</option>
+                <option value="percent" ${data.discountType === 'percent' ? 'selected' : ''}>%引</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label>カテゴリ</label>
+            <select class="i-cat">
+              ${CATEGORIES.map((c) => `<option value="${c}" ${(data.category || 'その他') === c ? 'selected' : ''}>${c}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div>
+            <label>保管場所</label>
+            <select class="i-storage">
+              ${STORAGES.map((s) => `<option value="${s}" ${(data.storage || '冷蔵') === s ? 'selected' : ''}>${s}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label>賞味期限（任意）</label>
+            <input type="date" class="i-expiry" value="${esc(data.expiryDate || '')}" />
+            <div class="quick-days">
+              <button type="button" onclick="setQuickExpiry(this, 3)">+3日</button>
+              <button type="button" onclick="setQuickExpiry(this, 7)">+7日</button>
+              <button type="button" onclick="setQuickExpiry(this, 14)">+14日</button>
+              <button type="button" onclick="setQuickExpiry(this, 30)">+30日</button>
+              <button type="button" onclick="setQuickExpiry(this, null)">クリア</button>
+            </div>
+          </div>
+        </div>
+      `;
+      container.appendChild(div);
+      updateFormTotal();
+    }
+
+    function removeItemRow(btn) {
+      const container = document.getElementById('items-container');
+      if (container.children.length <= 1) {
+        showToast('商品は最低1つ必要です');
+        return;
+      }
+      btn.closest('.item-row').remove();
+      updateFormTotal();
+    }
+
+    function setQuickExpiry(btn, days) {
+      const row = btn.closest('.item-row');
+      const input = row.querySelector('.i-expiry');
+      if (days === null) {
+        input.value = '';
+      } else {
+        const buyDate = document.getElementById('f-date').value || todayStr();
+        input.value = addDays(buyDate, days);
+      }
+    }
+
+    function applyAutocomplete(input) {
+      const name = input.value.trim();
+      const hist = getProductHistoryMap().get(name);
+      if (!hist) return;
+      const row = input.closest('.item-row');
+      if (!row.querySelector('.i-price').value && hist.unitPrice != null) {
+        row.querySelector('.i-price').value = hist.unitPrice;
+      }
+      if (hist.category) row.querySelector('.i-cat').value = hist.category;
+      if (hist.storage) row.querySelector('.i-storage').value = hist.storage;
+      if (hist.taxMode) row.querySelector('.i-tax').value = hist.taxMode;
+      if (hist.shelfDays !== null && !row.querySelector('.i-expiry').value) {
+        const buyDate = document.getElementById('f-date').value || todayStr();
+        row.querySelector('.i-expiry').value = addDays(buyDate, hist.shelfDays);
+      }
+      updateFormTotal();
+      showToast(`「${name}」の前回設定を補完しました`);
+    }
+
+    function readItemsFromForm() {
+      return [...document.querySelectorAll('#items-container .item-row')].map((row) => ({
+        id: row.dataset.id,
+        status: row.dataset.status || 'active',
+        name: row.querySelector('.i-name').value.trim(),
+        unitPrice: Number(row.querySelector('.i-price').value) || 0,
+        qty: Math.max(1, Number(row.querySelector('.i-qty').value) || 1),
+        taxMode: row.querySelector('.i-tax').value,
+        discountVal: Number(row.querySelector('.i-disc-val').value) || 0,
+        discountType: row.querySelector('.i-disc-type').value,
+        category: row.querySelector('.i-cat').value,
+        storage: row.querySelector('.i-storage').value,
+        expiryDate: row.querySelector('.i-expiry').value
+      }));
+    }
+
+    function updateFormTotal() {
+      const rows = document.querySelectorAll('#items-container .item-row');
+      let sum = 0;
+      rows.forEach((row) => {
+        const item = {
+          unitPrice: Number(row.querySelector('.i-price').value) || 0,
+          qty: Math.max(1, Number(row.querySelector('.i-qty').value) || 1),
+          taxMode: row.querySelector('.i-tax').value,
+          discountVal: Number(row.querySelector('.i-disc-val').value) || 0,
+          discountType: row.querySelector('.i-disc-type').value
+        };
+        const sub = calcItemSubtotal(item);
+        row.querySelector('.row-subtotal').textContent = yen(sub);
+        sum += sub;
+      });
+      document.getElementById('calc-total').textContent = yen(sum);
+    }
+
+    function resetForm() {
+      editingId = null;
+      document.getElementById('form-title').textContent = 'レシートを登録';
+      document.getElementById('cancel-edit-btn').style.display = 'none';
+      document.getElementById('f-date').value = todayStr();
+      document.getElementById('f-store').value = '';
+      document.getElementById('f-manual-total').value = '';
+      document.getElementById('f-memo').value = '';
+      document.getElementById('items-container').innerHTML = '';
+      addItemRow();
+    }
+
+    async function saveReceipt() {
+      const date = document.getElementById('f-date').value || todayStr();
+      const store = document.getElementById('f-store').value.trim();
+      const manualTotalRaw = document.getElementById('f-manual-total').value.trim();
+      const memo = document.getElementById('f-memo').value.trim();
+      const items = readItemsFromForm().filter((i) => i.name !== '');
+
+      if (!store) return showToast('店舗名を入力してください');
+      if (items.length === 0) return showToast('商品名を1つ以上入力してください');
+
+      const payload = {
+        date,
+        store,
+        manualTotal: manualTotalRaw === '' ? '' : Number(manualTotalRaw),
+        memo,
+        items
+      };
+
+      const url = editingId ? `/api/receipts/${editingId}` : '/api/receipts';
+      const method = editingId ? 'PUT' : 'POST';
+
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) return showToast('保存に失敗しました');
+
+      showToast(editingId ? 'レシートを更新しました' : 'レシートを保存しました');
+      resetForm();
+      await loadData();
+    }
+
+    function editReceipt(id) {
+      const r = receipts.find((x) => x.id === id);
+      if (!r) return;
+      editingId = r.id;
+      document.getElementById('form-title').textContent = 'レシートを編集';
+      document.getElementById('cancel-edit-btn').style.display = 'inline-block';
+      document.getElementById('f-date').value = r.date || todayStr();
+      document.getElementById('f-store').value = r.store || '';
+      document.getElementById('f-manual-total').value = r.manualTotal ?? '';
+      document.getElementById('f-memo').value = r.memo || '';
+      document.getElementById('items-container').innerHTML = '';
+      (r.items || []).forEach((it) => addItemRow(it));
+      switchTab('entry');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    async function deleteReceipt(id) {
+      if (!confirm('このレシートを削除しますか？')) return;
+      const res = await fetch(`/api/receipts/${id}`, { method: 'DELETE' });
+      if (!res.ok) return showToast('削除に失敗しました');
+      showToast('削除しました');
+      await loadData();
+    }
+
+    // --- 履歴表示 ---
+    function changeMonth(delta) {
+      showAllPeriod = false;
+      const [y, m] = selectedMonth.split('-').map(Number);
+      const d = new Date(y, m - 1 + delta, 1);
+      selectedMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      renderAll();
+    }
+
+    function toggleAllPeriod() {
+      showAllPeriod = !showAllPeriod;
+      renderAll();
+    }
+
+    function getFilteredReceipts() {
+      const q = document.getElementById('h-search').value.trim().toLowerCase();
+      const cat = document.getElementById('h-category').value;
+      return receipts
+        .filter((r) => showAllPeriod || (r.date || '').startsWith(selectedMonth))
+        .filter((r) => {
+          if (q) {
+            const matchStore = (r.store || '').toLowerCase().includes(q);
+            const matchItem = (r.items || []).some((i) => (i.name || '').toLowerCase().includes(q));
+            if (!matchStore && !matchItem) return false;
+          }
+          if (cat && !(r.items || []).some((i) => i.category === cat)) return false;
+          return true;
+        })
+        .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    }
+
+    function renderHistory() {
+      document.getElementById('history-month-label').textContent = showAllPeriod ? '全期間' : selectedMonth;
+      document.getElementById('all-period-btn').textContent = showAllPeriod ? '月別に戻す' : '全期間';
+
+      const list = getFilteredReceipts();
+      const totalSpend = list.reduce((s, r) => s + getReceiptTotal(r), 0);
+      const totalItems = list.reduce((s, r) => s + (r.items || []).length, 0);
+
+      document.getElementById('history-summary').innerHTML = `
+        <div class="stat-card"><div class="label">合計支出</div><div class="val" style="color:var(--primary)">${yen(totalSpend)}</div></div>
+        <div class="stat-card"><div class="label">レシート枚数</div><div class="val">${list.length} 枚</div></div>
+        <div class="stat-card"><div class="label">購入点数</div><div class="val">${totalItems} 点</div></div>
+      `;
+
+      // カテゴリ内訳
+      const catMap = {};
+      list.forEach((r) => (r.items || []).forEach((it) => {
+        const c = it.category || 'その他';
+        catMap[c] = (catMap[c] || 0) + calcItemSubtotal(it);
+      }));
+      const catEntries = Object.entries(catMap).sort((a, b) => b[1] - a[1]);
+      const maxCat = catEntries[0]?.[1] || 1;
+      document.getElementById('history-category-bars').innerHTML =
+        '<h2>カテゴリ別内訳</h2>' +
+        (catEntries.length === 0
+          ? '<p style="color:var(--muted); margin:0;">データがありません</p>'
+          : catEntries.map(([c, v]) => `
+              <div class="bar-row">
+                <div class="bar-label"><span>${esc(c)}</span><strong>${yen(v)}</strong></div>
+                <div class="bar-track"><div class="bar-fill" style="width:${Math.round((v / maxCat) * 100)}%"></div></div>
+              </div>
+            `).join(''));
+
+      // レシート一覧
+      const container = document.getElementById('history-list');
+      if (list.length === 0) {
+        container.innerHTML = '<div class="card" style="text-align:center; color:var(--muted);">該当するレシートがありません</div>';
+        return;
+      }
+      container.innerHTML = list.map((r) => `
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:8px;">
+            <div>
+              <strong>${esc(r.store)}</strong>
+              <span style="color:var(--muted); font-size:0.84rem; margin-left:6px;">${esc(r.date)}</span>
+              ${r.memo ? `<div style="font-size:0.8rem; color:var(--muted);">${esc(r.memo)}</div>` : ''}
+            </div>
+            <div style="text-align:right;">
+              <div style="font-weight:800; font-size:1.05rem; color:var(--primary);">${yen(getReceiptTotal(r))}</div>
+              <div style="display:flex; gap:4px; margin-top:4px; justify-content:flex-end;">
+                <button class="btn btn-outline btn-sm" onclick="editReceipt('${r.id}')">編集</button>
+                <button class="btn btn-danger btn-sm" onclick="deleteReceipt('${r.id}')">削除</button>
+              </div>
+            </div>
+          </div>
+          <div>
+            ${(r.items || []).map((it) => `
+              <div class="receipt-item-line">
+                <span>
+                  ${esc(it.name)} ×${it.qty}
+                  <span class="badge badge-gray">${esc(it.category || 'その他')}</span>
+                  ${it.expiryDate ? `<span class="badge badge-blue">期限:${esc(it.expiryDate)}</span>` : ''}
+                </span>
+                <span>${yen(calcItemSubtotal(it))}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `).join('');
+    }
+
+    // --- 賞味期限管理 ---
+    async function setItemStatus(receiptId, itemId, status) {
+      const res = await fetch(`/api/receipts/${receiptId}/items/${itemId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status })
+      });
+      if (!res.ok) return showToast('更新に失敗しました');
+      await loadData();
+    }
+
+    function renderExpiry() {
+      const storageFilter = document.getElementById('e-storage').value;
+      const statusFilter = document.getElementById('e-status').value;
+
+      const items = [];
+      receipts.forEach((r) => {
+        (r.items || []).forEach((it) => {
+          if (!it.expiryDate) return;
+          if (storageFilter && it.storage !== storageFilter) return;
+          const st = it.status || 'active';
+          if (statusFilter !== 'all' && st !== statusFilter) return;
+          items.push({ ...it, receiptId: r.id, store: r.store, buyDate: r.date, status: st });
+        });
+      });
+
+      items.sort((a, b) => a.expiryDate.localeCompare(b.expiryDate));
+      const el = document.getElementById('expiry-list');
+      if (items.length === 0) {
+        el.innerHTML = '<p style="text-align:center; color:var(--muted); margin:8px 0;">該当する商品はありません</p>';
+        return;
+      }
+
+      el.innerHTML = items.map((it) => {
+        const d = diffDays(it.expiryDate);
+        let badge = '';
+        if (it.status === 'consumed') badge = '<span class="badge badge-ok">消費済み</span>';
+        else if (it.status === 'wasted') badge = '<span class="badge badge-danger">廃棄</span>';
+        else if (d < 0) badge = `<span class="badge badge-danger">${Math.abs(d)}日超過</span>`;
+        else if (d === 0) badge = '<span class="badge badge-danger">今日まで</span>';
+        else if (d <= 3) badge = `<span class="badge badge-warn">あと${d}日</span>`;
+        else badge = `<span class="badge badge-ok">あと${d}日</span>`;
+
+        return `
+          <div class="expiry-row">
+            <div>
+              <div><strong>${esc(it.name)}</strong> ${badge} <span class="badge badge-gray">${esc(it.storage || '冷蔵')}</span></div>
+              <div style="font-size:0.8rem; color:var(--muted);">期限: ${esc(it.expiryDate)} / ${esc(it.store)} (${esc(it.buyDate)})</div>
+            </div>
+            <div style="display:flex; gap:5px;">
+              ${it.status !== 'consumed' ? `<button class="btn btn-success btn-sm" onclick="setItemStatus('${it.receiptId}','${it.id}','consumed')">消費</button>` : ''}
+              ${it.status !== 'wasted' ? `<button class="btn btn-danger btn-sm" onclick="setItemStatus('${it.receiptId}','${it.id}','wasted')">廃棄</button>` : ''}
+              ${it.status !== 'active' ? `<button class="btn btn-outline btn-sm" onclick="setItemStatus('${it.receiptId}','${it.id}','active')">戻す</button>` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // --- 統計・ロス ---
+    function renderStats() {
+      const targetReceipts = receipts.filter((r) => showAllPeriod || (r.date || '').startsWith(selectedMonth));
+      let consumedCount = 0, wastedCount = 0, wastedAmount = 0;
+      const wastedItems = [];
+      const catMap = {};
+
+      targetReceipts.forEach((r) => {
+        (r.items || []).forEach((it) => {
+          const sub = calcItemSubtotal(it);
+          const c = it.category || 'その他';
+          catMap[c] = (catMap[c] || 0) + sub;
+          if (it.status === 'consumed') consumedCount++;
+          if (it.status === 'wasted') {
+            wastedCount++;
+            wastedAmount += sub;
+            wastedItems.push({ ...it, store: r.store, date: r.date, sub });
+          }
+        });
+      });
+
+      const finished = consumedCount + wastedCount;
+      const rate = finished > 0 ? Math.round((consumedCount / finished) * 100) : 100;
+
+      document.getElementById('stats-summary').innerHTML = `
+        <div class="stat-card"><div class="label">対象期間</div><div class="val" style="font-size:1rem;">${showAllPeriod ? '全期間' : selectedMonth}</div></div>
+        <div class="stat-card"><div class="label">消費率</div><div class="val" style="color:var(--success)">${rate}%</div></div>
+        <div class="stat-card"><div class="label">廃棄点数</div><div class="val" style="color:var(--danger)">${wastedCount} 点</div></div>
+        <div class="stat-card"><div class="label">廃棄金額</div><div class="val" style="color:var(--danger)">${yen(wastedAmount)}</div></div>
+      `;
+
+      const catEntries = Object.entries(catMap).sort((a, b) => b[1] - a[1]);
+      const maxVal = catEntries[0]?.[1] || 1;
+      document.getElementById('stats-category').innerHTML =
+        '<h2>カテゴリ別支出</h2>' +
+        (catEntries.length === 0
+          ? '<p style="color:var(--muted); margin:0;">データがありません</p>'
+          : catEntries.map(([c, v]) => `
+              <div class="bar-row">
+                <div class="bar-label"><span>${esc(c)}</span><strong>${yen(v)}</strong></div>
+                <div class="bar-track"><div class="bar-fill" style="width:${Math.round((v / maxVal) * 100)}%"></div></div>
+              </div>
+            `).join(''));
+
+      document.getElementById('stats-wasted-list').innerHTML =
+        '<h2>廃棄された商品一覧</h2>' +
+        (wastedItems.length === 0
+          ? '<p style="color:var(--muted); margin:0;">廃棄データはありません</p>'
+          : wastedItems.map((it) => `
+              <div class="receipt-item-line">
+                <span>${esc(it.name)} <span style="color:var(--muted); font-size:0.8rem;">(${esc(it.date)} ${esc(it.store)})</span></span>
+                <strong style="color:var(--danger)">${yen(it.sub)}</strong>
+              </div>
+            `).join(''));
+    }
+
+    function renderAll() {
+      renderHistory();
+      renderExpiry();
+      renderStats();
+    }
+
+    // --- データ管理モーダル ---
+    function openDataModal() { document.getElementById('data-modal').classList.add('open'); }
+    function closeDataModal() { document.getElementById('data-modal').classList.remove('open'); }
+
+    function exportCSV() {
+      const headers = ['購入日', '店舗名', '商品名', '単価', '数量', '小計', '税率', 'カテゴリ', '保管場所', '賞味期限', 'ステータス', 'メモ'];
+      const rows = [headers];
+      receipts.forEach((r) => {
+        (r.items || []).forEach((it) => {
+          rows.push([
+            r.date, r.store, it.name, it.unitPrice, it.qty, calcItemSubtotal(it),
+            it.taxMode, it.category, it.storage, it.expiryDate || '', it.status || 'active', r.memo || ''
+          ]);
+        });
+      });
+      const csv = '\uFEFF' + rows.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+      downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), `receipts_${todayStr()}.csv`);
+    }
+
+    function exportJSON() {
+      const blob = new Blob([JSON.stringify(receipts, null, 2)], { type: 'application/json' });
+      downloadBlob(blob, `receipts_backup_${todayStr()}.json`);
+    }
+
+    function downloadBlob(blob, filename) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    async function importJSON(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const data = JSON.parse(text);
+        const mode = document.getElementById('import-mode').value;
+        const res = await fetch('/api/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode, data })
+        });
+        if (!res.ok) throw new Error();
+        showToast('バックアップを復元しました');
+        closeDataModal();
+        await loadData();
+      } catch {
+        showToast('JSONの読み込みに失敗しました');
+      } finally {
+        event.target.value = '';
+      }
+    }
+
+    async function addSampleData() {
+      const sample = {
+        date: todayStr(),
+        store: 'サンプルスーパー',
+        manualTotal: '',
+        memo: '週末まとめ買い',
+        items: [
+          { id: `i_${Date.now()}_1`, name: '牛乳 1L', unitPrice: 218, qty: 1, taxMode: 'ex8', discountVal: 0, discountType: 'yen', category: '乳製品・卵', storage: '冷蔵', expiryDate: addDays(todayStr(), 5), status: 'active' },
+          { id: `i_${Date.now()}_2`, name: '鶏むね肉 500g', unitPrice: 398, qty: 1, taxMode: 'ex8', discountVal: 20, discountType: 'percent', category: '生鮮・精肉・鮮魚', storage: '冷凍', expiryDate: addDays(todayStr(), 2), status: 'active' }
+        ]
+      };
+      await fetch('/api/receipts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sample)
+      });
+      showToast('サンプルを追加しました');
+      closeDataModal();
+      await loadData();
+    }
+
+    async function resetAllData() {
+      if (!confirm('サーバー上の全データを削除します。よろしいですか？')) return;
+      await fetch('/api/receipts', { method: 'DELETE' });
+      showToast('全データを削除しました');
+      closeDataModal();
+      await loadData();
+    }
+
+    // 初期化
+    resetForm();
+    loadData();
+  </script>
+</body>
+</html>
