@@ -70,6 +70,24 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_items_expiry ON items(expiry_date);
 `);
 
+// 既存DBへの安全なカラム追加マイグレーション
+const existingCols = new Set(db.prepare('PRAGMA table_info(receipts)').all().map((c) => c.name));
+const migrations = [
+  ['payment_method', "TEXT DEFAULT '現金'"],
+  ['overall_discount', 'INTEGER DEFAULT 0'],
+  ['overall_discount_reason', "TEXT DEFAULT ''"],
+  ['tax_type', "TEXT DEFAULT '内税'"],
+  ['tax8_base', 'INTEGER'],
+  ['tax8_amount', 'INTEGER'],
+  ['tax10_base', 'INTEGER'],
+  ['tax10_amount', 'INTEGER']
+];
+for (const [col, def] of migrations) {
+  if (!existingCols.has(col)) {
+    db.exec(`ALTER TABLE receipts ADD COLUMN ${col} ${def}`);
+  }
+}
+
 // --- SSE（リアルタイム同期）管理 ---
 const sseClients = new Set();
 
@@ -195,6 +213,11 @@ app.post('/api/ocr', requireAuth, async (req, res) => {
 });
 
 // --- DB ヘルパー ---
+function toNullableInt(val) {
+  if (val === '' || val === null || val === undefined || isNaN(Number(val))) return null;
+  return Math.round(Number(val));
+}
+
 function getAllReceipts() {
   const receiptRows = db.prepare('SELECT * FROM receipts ORDER BY date DESC, created_at DESC').all();
   const itemRows = db.prepare('SELECT * FROM items').all();
@@ -221,6 +244,14 @@ function getAllReceipts() {
     id: r.id,
     date: r.date,
     store: r.store,
+    paymentMethod: r.payment_method || '現金',
+    overallDiscount: Number(r.overall_discount) || 0,
+    overallDiscountReason: r.overall_discount_reason || '',
+    taxType: r.tax_type || '内税',
+    tax8Base: r.tax8_base ?? '',
+    tax8Amount: r.tax8_amount ?? '',
+    tax10Base: r.tax10_base ?? '',
+    tax10Amount: r.tax10_amount ?? '',
     manualTotal: r.manual_total === null ? '' : r.manual_total,
     memo: r.memo || '',
     imagePath: r.image_path || '',
@@ -229,15 +260,29 @@ function getAllReceipts() {
 }
 
 const insertReceiptTx = db.transaction((receipt) => {
-  const manualVal =
-    receipt.manualTotal === '' || receipt.manualTotal === null || receipt.manualTotal === undefined
-      ? null
-      : Number(receipt.manualTotal);
-
   db.prepare(`
-    INSERT INTO receipts (id, date, store, manual_total, memo, image_path)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(receipt.id, receipt.date, receipt.store, manualVal, receipt.memo || '', receipt.imagePath || '');
+    INSERT INTO receipts (
+      id, date, store, payment_method, overall_discount, overall_discount_reason,
+      tax_type, tax8_base, tax8_amount, tax10_base, tax10_amount,
+      manual_total, memo, image_path
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    receipt.id,
+    receipt.date,
+    receipt.store,
+    receipt.paymentMethod || '現金',
+    Math.max(0, Number(receipt.overallDiscount) || 0),
+    receipt.overallDiscountReason || '',
+    receipt.taxType || '内税',
+    toNullableInt(receipt.tax8Base),
+    toNullableInt(receipt.tax8Amount),
+    toNullableInt(receipt.tax10Base),
+    toNullableInt(receipt.tax10Amount),
+    toNullableInt(receipt.manualTotal),
+    receipt.memo || '',
+    receipt.imagePath || ''
+  );
 
   const stmtItem = db.prepare(`
     INSERT INTO items (id, receipt_id, name, unit_price, qty, tax_mode, discount_val, discount_type, category, storage, expiry_date, status)
@@ -264,15 +309,28 @@ const insertReceiptTx = db.transaction((receipt) => {
 });
 
 const updateReceiptTx = db.transaction((id, receipt) => {
-  const manualVal =
-    receipt.manualTotal === '' || receipt.manualTotal === null || receipt.manualTotal === undefined
-      ? null
-      : Number(receipt.manualTotal);
-
   db.prepare(`
-    UPDATE receipts SET date = ?, store = ?, manual_total = ?, memo = ?, image_path = ?
+    UPDATE receipts SET
+      date = ?, store = ?, payment_method = ?, overall_discount = ?, overall_discount_reason = ?,
+      tax_type = ?, tax8_base = ?, tax8_amount = ?, tax10_base = ?, tax10_amount = ?,
+      manual_total = ?, memo = ?, image_path = ?
     WHERE id = ?
-  `).run(receipt.date, receipt.store, manualVal, receipt.memo || '', receipt.imagePath || '', id);
+  `).run(
+    receipt.date,
+    receipt.store,
+    receipt.paymentMethod || '現金',
+    Math.max(0, Number(receipt.overallDiscount) || 0),
+    receipt.overallDiscountReason || '',
+    receipt.taxType || '内税',
+    toNullableInt(receipt.tax8Base),
+    toNullableInt(receipt.tax8Amount),
+    toNullableInt(receipt.tax10Base),
+    toNullableInt(receipt.tax10Amount),
+    toNullableInt(receipt.manualTotal),
+    receipt.memo || '',
+    receipt.imagePath || '',
+    id
+  );
 
   db.prepare('DELETE FROM items WHERE receipt_id = ?').run(id);
 
