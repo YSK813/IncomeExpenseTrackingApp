@@ -418,7 +418,14 @@
     .admin-tabs button.active { color: var(--primary); border-bottom-color: var(--primary); }
     .admin-pane { display: none; }
     .admin-pane.active { display: block; }
-    .tag-list { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+
+    .tag-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 8px;
+      min-height: 32px;
+    }
     .tag-chip {
       display: inline-flex;
       align-items: center;
@@ -426,39 +433,47 @@
       background: #f3f4f6;
       border: 1px solid var(--border);
       border-radius: 999px;
-      padding: 3px 10px;
-      font-size: 0.8rem;
+      padding: 4px 10px;
+      font-size: 0.82rem;
+      cursor: grab;
+      user-select: none;
+      touch-action: none;
+      transition: transform 0.12s, background-color 0.12s, border-color 0.12s, box-shadow 0.12s;
     }
-    .tag-chip button {
+    .tag-chip:active {
+      cursor: grabbing;
+    }
+    .tag-chip .grip {
+      color: var(--muted);
+      font-size: 0.78rem;
+      letter-spacing: -1px;
+    }
+    .tag-chip.is-dragging {
+      opacity: 0.45;
+      background: #e0e7ff;
+      border-color: var(--primary);
+    }
+    .tag-chip.drag-over {
+      background: #dbeafe;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.25);
+      transform: scale(1.04);
+    }
+    .tag-chip button.del-btn {
       border: none;
       background: none;
-      color: var(--danger);
+      color: var(--muted);
+      font-size: 0.95rem;
       font-weight: 800;
+      line-height: 1;
       cursor: pointer;
-      padding: 0;
+      padding: 0 2px;
+      margin-left: 2px;
     }
-    .tag-chip .move-btn {
-      border: none;
-      background: #e5e7eb;
-      color: var(--text);
-      font-size: 0.7rem;
-      font-weight: 700;
-      border-radius: 4px;
-      padding: 1px 5px;
-      cursor: pointer;
+    .tag-chip button.del-btn:hover {
+      color: var(--danger);
     }
-    .tag-chip .move-btn:hover:not(:disabled) {
-      background: #dbeafe;
-      color: var(--primary);
-    }
-    .tag-chip .move-btn:disabled {
-      opacity: 0.35;
-      cursor: default;
-    }
-    .tag-chip.dragging {
-      opacity: 0.45;
-      border-style: dashed;
-    }
+
     .input-with-suffix {
       display: flex;
       align-items: stretch;
@@ -935,7 +950,7 @@
               </select>
             </div>
           </div>
-          <div class="grid-2" style="margin-bottom:12px;">
+          <div class="grid-2" style="margin-bottom:10px;">
             <div>
               <label>初期購入者（立替者）</label>
               <select id="adm-def-payer"></select>
@@ -945,6 +960,10 @@
               <select id="adm-def-payment"></select>
             </div>
           </div>
+
+          <p style="font-size:0.78rem; color:var(--muted); margin:0 0 10px;">
+            ※ 各項目（<code>⋮⋮</code>）をドラッグ＆ドロップすると表示順を入れ替えられます（保存ボタンで確定）。
+          </p>
 
           <div style="margin-bottom:10px;">
             <label>購入者（立替者）一覧</label>
@@ -2832,6 +2851,80 @@
       renderAdminForm();
     }
 
+    function renderSortableTagList(containerId, key) {
+      const container = document.getElementById(containerId);
+      const list = adminDraft?.[key] || [];
+
+      container.innerHTML = list
+        .map((val, idx) => `
+          <span class="tag-chip" data-idx="${idx}">
+            <span class="grip" aria-hidden="true">⋮⋮</span>
+            <span>${esc(val)}</span>
+            <button type="button" class="del-btn" title="削除" onclick="removeMasterTag('${key}', ${idx})">×</button>
+          </span>`)
+        .join('');
+
+      attachPointerSort(container, key);
+    }
+
+    function attachPointerSort(container, key) {
+      let dragIdx = null;
+      let overIdx = null;
+
+      container.querySelectorAll('.tag-chip').forEach((chip) => {
+        chip.addEventListener('pointerdown', (e) => {
+          if (e.target.closest('.del-btn')) return;
+          dragIdx = Number(chip.dataset.idx);
+          overIdx = dragIdx;
+          chip.classList.add('is-dragging');
+          chip.setPointerCapture(e.pointerId);
+        });
+
+        chip.addEventListener('pointermove', (e) => {
+          if (dragIdx === null) return;
+
+          chip.style.visibility = 'hidden';
+          const elUnder = document.elementFromPoint(e.clientX, e.clientY);
+          chip.style.visibility = '';
+
+          const targetChip = elUnder?.closest('.tag-chip');
+          container.querySelectorAll('.tag-chip').forEach((c) => c.classList.remove('drag-over'));
+
+          if (targetChip && container.contains(targetChip)) {
+            const idx = Number(targetChip.dataset.idx);
+            if (idx !== dragIdx) {
+              overIdx = idx;
+              targetChip.classList.add('drag-over');
+            } else {
+              overIdx = dragIdx;
+            }
+          }
+        });
+
+        const finishDrag = () => {
+          if (dragIdx === null) return;
+          const from = dragIdx;
+          const to = overIdx;
+          dragIdx = null;
+          overIdx = null;
+
+          container.querySelectorAll('.tag-chip').forEach((c) => {
+            c.classList.remove('is-dragging', 'drag-over');
+          });
+
+          if (to !== null && from !== to && adminDraft && Array.isArray(adminDraft[key])) {
+            const list = adminDraft[key];
+            const [moved] = list.splice(from, 1);
+            list.splice(to, 0, moved);
+            renderAdminForm();
+          }
+        };
+
+        chip.addEventListener('pointerup', finishDrag);
+        chip.addEventListener('pointercancel', finishDrag);
+      });
+    }
+
     function renderAdminForm() {
       if (!adminDraft) return;
       document.getElementById('adm-monthly-budget').value = adminDraft.monthlyBudget ?? 50000;
@@ -2844,25 +2937,11 @@
       document.getElementById('adm-def-payment').innerHTML = adminDraft.paymentMethods
         .map((p) => `<option value="${esc(p)}" ${adminDraft.defaultPayment === p ? 'selected' : ''}>${esc(p)}</option>`).join('');
 
-      document.getElementById('adm-payer-tags').innerHTML = payers
-        .map((p, idx) => `<span class="tag-chip">${esc(p)} <button onclick="removeMasterTag('payers', ${idx})">×</button></span>`).join('');
-      document.getElementById('adm-stor-tags').innerHTML = adminDraft.storages
-        .map((s, idx) => `<span class="tag-chip">${esc(s)} <button onclick="removeMasterTag('storages', ${idx})">×</button></span>`).join('');
-      const catLen = adminDraft.categories.length;
-      document.getElementById('adm-cat-tags').innerHTML = adminDraft.categories
-        .map((c, idx) => `
-          <span class="tag-chip" draggable="true"
-            ondragstart="onCatDragStart(event, ${idx})"
-            ondragover="event.preventDefault()"
-            ondrop="onCatDrop(event, ${idx})"
-            ondragend="this.classList.remove('dragging')">
-            <button type="button" class="move-btn" title="前へ移動" ${idx === 0 ? 'disabled' : ''} onclick="moveMasterTag('categories', ${idx}, -1)">◀</button>
-            <span>${esc(c)}</span>
-            <button type="button" class="move-btn" title="後ろへ移動" ${idx === catLen - 1 ? 'disabled' : ''} onclick="moveMasterTag('categories', ${idx}, 1)">▶</button>
-            <button type="button" title="削除" onclick="removeMasterTag('categories', ${idx})">×</button>
-          </span>`).join('');
-      document.getElementById('adm-pay-tags').innerHTML = adminDraft.paymentMethods
-        .map((p, idx) => `<span class="tag-chip">${esc(p)} <button onclick="removeMasterTag('paymentMethods', ${idx})">×</button></span>`).join('');
+      // 4つのマスタすべてでドラッグ＆ドロップ並べ替えに対応
+      renderSortableTagList('adm-payer-tags', 'payers');
+      renderSortableTagList('adm-stor-tags', 'storages');
+      renderSortableTagList('adm-cat-tags', 'categories');
+      renderSortableTagList('adm-pay-tags', 'paymentMethods');
 
       // 固定費タブの選択肢と一覧
       document.getElementById('rec-payer').innerHTML = payers.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
@@ -2933,34 +3012,6 @@
             </div>`).join('');
 
       document.getElementById('adm-req-auth').checked = Boolean(adminDraft.requireAppAuth);
-    }
-
-    let draggingCatIdx = null;
-
-    function onCatDragStart(event, idx) {
-      draggingCatIdx = idx;
-      event.currentTarget.classList.add('dragging');
-      event.dataTransfer.effectAllowed = 'move';
-    }
-
-    function onCatDrop(event, targetIdx) {
-      event.preventDefault();
-      if (draggingCatIdx === null || draggingCatIdx === targetIdx || !adminDraft) return;
-      const list = adminDraft.categories;
-      const [moved] = list.splice(draggingCatIdx, 1);
-      list.splice(targetIdx, 0, moved);
-      draggingCatIdx = null;
-      renderAdminForm();
-    }
-
-    function moveMasterTag(key, idx, delta) {
-      if (!adminDraft || !Array.isArray(adminDraft[key])) return;
-      const newIdx = idx + delta;
-      if (newIdx < 0 || newIdx >= adminDraft[key].length) return;
-      const list = adminDraft[key];
-      const [item] = list.splice(idx, 1);
-      list.splice(newIdx, 0, item);
-      renderAdminForm();
     }
 
     function clampRecDayInput(el, fillDefault = false) {
@@ -3047,30 +3098,6 @@
       await loadAdminDetails();
       renderAll();
       showToast('設定を保存しました');
-    }
-
-    async function addRecurringRule() {
-      const title = document.getElementById('rec-title').value.trim();
-      const amount = Number(document.getElementById('rec-amount').value);
-      const dayOfMonth = Number(document.getElementById('rec-day').value) || 25;
-      if (!title || !amount) return showToast('項目名と月額を入力してください');
-
-      const res = await fetch('/api/recurring', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title,
-          amount,
-          dayOfMonth,
-          payer: document.getElementById('rec-payer').value,
-          paymentMethod: document.getElementById('rec-pay').value
-        })
-      });
-      if (!res.ok) return showToast('固定費の追加に失敗しました');
-      document.getElementById('rec-title').value = '';
-      document.getElementById('rec-amount').value = '';
-      await loadAdminDetails();
-      showToast('固定費を追加しました');
     }
 
     async function toggleRecurring(id, active) {
