@@ -603,6 +603,155 @@
       z-index: 100;
     }
     .toast.show { opacity: 1; }
+
+    /* =========================================
+       ダークモード (body.dark-mode)
+    ========================================= */
+    body.dark-mode {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --border: #334155;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --danger: #ef4444;
+      --warn: #f59e0b;
+      --success: #22c55e;
+      color-scheme: dark;
+    }
+
+    body.dark-mode header {
+      background: #1e293b;
+      border-bottom: 1px solid var(--border);
+    }
+
+    body.dark-mode nav.nav-bar,
+    body.dark-mode .modal,
+    body.dark-mode .cal-cell,
+    body.dark-mode .input-with-suffix,
+    body.dark-mode .input-with-suffix .suffix {
+      background: var(--card);
+      color: var(--text);
+    }
+
+    body.dark-mode input,
+    body.dark-mode select {
+      background: #0f172a;
+      color: var(--text);
+      border-color: var(--border);
+    }
+    body.dark-mode input:focus,
+    body.dark-mode select:focus {
+      outline-color: #1d4ed8;
+      border-color: var(--primary);
+    }
+
+    body.dark-mode .btn-outline,
+    body.dark-mode .quick-days button {
+      background: #0f172a;
+      color: var(--text);
+      border-color: var(--border);
+    }
+    body.dark-mode .btn-outline:hover,
+    body.dark-mode .quick-days button:hover,
+    body.dark-mode body.mode-pc nav.nav-bar button:hover {
+      background: #334155;
+    }
+
+    body.dark-mode nav.nav-bar button.active {
+      background: rgba(59, 130, 246, 0.18);
+      color: #60a5fa;
+    }
+
+    body.dark-mode .item-row,
+    body.dark-mode .sub-panel,
+    body.dark-mode .tax-summary-box,
+    body.dark-mode .audit-table th {
+      background: #162032;
+      border-color: var(--border);
+      color: var(--text);
+    }
+
+    body.dark-mode .entry-mode-switch {
+      background: #0f172a;
+    }
+    body.dark-mode .entry-mode-switch button.active.expense,
+    body.dark-mode .entry-mode-switch button.active.income {
+      background: var(--card);
+    }
+
+    body.dark-mode .preset-btn {
+      background: #162032;
+      border-color: var(--border);
+      color: var(--text);
+    }
+    body.dark-mode .preset-btn:hover {
+      background: rgba(59, 130, 246, 0.2);
+      border-color: var(--primary);
+      color: #93c5fd;
+    }
+    body.dark-mode .preset-btn .p-price {
+      color: #60a5fa;
+    }
+
+    body.dark-mode .total-box {
+      background: rgba(37, 99, 235, 0.16);
+      border-color: #1d4ed8;
+    }
+    body.dark-mode .discount-banner {
+      background: rgba(220, 38, 38, 0.18);
+      border-color: #7f1d1d;
+      color: #fca5a5;
+    }
+    body.dark-mode .best-price-hint {
+      background: rgba(3, 105, 161, 0.25);
+      color: #7dd3fc;
+    }
+    body.dark-mode .waste-warn-hint {
+      background: rgba(185, 28, 28, 0.25);
+      border-color: #7f1d1d;
+      color: #fca5a5;
+    }
+
+    body.dark-mode .cal-cell.today {
+      background: rgba(234, 179, 8, 0.14);
+    }
+    body.dark-mode .cal-cell.selected {
+      background: rgba(59, 130, 246, 0.2);
+    }
+    body.dark-mode .cal-exp {
+      background: rgba(217, 119, 6, 0.25);
+      color: #fcd34d;
+    }
+
+    body.dark-mode .tag-chip {
+      background: #0f172a;
+      border-color: var(--border);
+      color: var(--text);
+    }
+    body.dark-mode .tag-chip.is-dragging {
+      background: #1e3a8a;
+    }
+    body.dark-mode .tag-chip.drag-over {
+      background: #1d4ed8;
+    }
+
+    body.dark-mode .badge-danger { background: rgba(220, 38, 38, 0.25); color: #fca5a5; }
+    body.dark-mode .badge-warn { background: rgba(217, 119, 6, 0.25); color: #fcd34d; }
+    body.dark-mode .badge-ok { background: rgba(22, 163, 74, 0.25); color: #86efac; }
+    body.dark-mode .badge-gray { background: #334155; color: #e2e8f0; }
+    body.dark-mode .badge-blue { background: rgba(37, 99, 235, 0.25); color: #93c5fd; }
+    body.dark-mode .badge-purple { background: rgba(124, 58, 237, 0.25); color: #d8b4fe; }
+
+    body.dark-mode .bar-track { background: #334155; }
+    body.dark-mode #draft-banner { background: rgba(234, 179, 8, 0.14) !important; border-color: #854d0e !important; }
+    body.dark-mode #draft-banner span { color: #fde047 !important; }
+    body.dark-mode #recipe-result-box,
+    body.dark-mode #ocr-raw-text {
+      background: #0f172a !important;
+      color: var(--text) !important;
+    }
   </style>
 </head>
 <body class="mode-mobile">
@@ -612,6 +761,7 @@
       レシート＆賞味期限
     </h1>
     <div class="header-actions">
+      <button class="btn btn-header btn-sm" id="theme-mode-btn" onclick="cycleThemeMode()">🌗 自動</button>
       <button class="btn btn-header btn-sm" id="ui-mode-btn" onclick="cycleUiMode()">表示: 自動</button>
       <button class="btn btn-header btn-sm" onclick="addSampleData()">＋サンプル</button>
       <button class="btn btn-header btn-sm" onclick="openAdminModal()">管理</button>
@@ -1513,6 +1663,37 @@
       document.body.classList.toggle('mode-mobile', effective !== 'pc');
     }
 
+    // --- ダークモード / ライトモード切替 ---
+    let themeModePref = localStorage.getItem('rm_theme_mode') || 'auto'; // 'auto' | 'light' | 'dark'
+    const darkMediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+
+    function applyThemeMode() {
+      const btn = document.getElementById('theme-mode-btn');
+      let effective = themeModePref;
+      if (effective === 'auto') {
+        effective = darkMediaQuery.matches ? 'dark' : 'light';
+        if (btn) btn.textContent = `🌗 自動(${effective === 'dark' ? '暗' : '明'})`;
+      } else {
+        if (btn) btn.textContent = effective === 'dark' ? '🌙 ダーク' : '☀️ ライト';
+      }
+      const isDark = effective === 'dark';
+      document.body.classList.toggle('dark-mode', isDark);
+
+      const metaTheme = document.querySelector('meta[name="theme-color"]');
+      if (metaTheme) metaTheme.setAttribute('content', isDark ? '#1e293b' : '#2563eb');
+    }
+
+    function cycleThemeMode() {
+      const order = ['auto', 'light', 'dark'];
+      themeModePref = order[(order.indexOf(themeModePref) + 1) % order.length];
+      localStorage.setItem('rm_theme_mode', themeModePref);
+      applyThemeMode();
+    }
+
+    darkMediaQuery.addEventListener('change', () => {
+      if (themeModePref === 'auto') applyThemeMode();
+    });
+
     function cycleUiMode() {
       const order = ['auto', 'pc', 'mobile'];
       uiModePref = order[(order.indexOf(uiModePref) + 1) % order.length];
@@ -1567,6 +1748,7 @@
 
     // --- 初期化・認証・SSE ---
     async function initApp() {
+      applyThemeMode();
       applyUiMode();
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('/sw.js').catch(() => {});
