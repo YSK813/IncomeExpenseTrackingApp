@@ -31,7 +31,6 @@
       line-height: 1.5;
     }
 
-    /* ヘッダー */
     header {
       background: var(--primary);
       color: #fff;
@@ -49,7 +48,6 @@
     .sync-dot.online { background: #4ade80; box-shadow: 0 0 6px #4ade80; }
     .header-actions { display: flex; gap: 6px; align-items: center; }
 
-    /* ボタン */
     .btn {
       border: 1px solid transparent;
       border-radius: 7px;
@@ -69,13 +67,8 @@
     .btn-success { background: var(--success); color: #fff; }
     .btn-sm { padding: 4px 8px; font-size: 0.76rem; }
 
-    /* =========================================
-       PC版 UI (body.mode-pc)
-    ========================================= */
-    body.mode-pc .app-shell {
-      display: flex;
-      min-height: calc(100vh - 52px);
-    }
+    /* PC版 UI */
+    body.mode-pc .app-shell { display: flex; min-height: calc(100vh - 52px); }
     body.mode-pc nav.nav-bar {
       width: var(--sidebar-w);
       flex-shrink: 0;
@@ -105,10 +98,7 @@
       text-align: left;
     }
     body.mode-pc nav.nav-bar button:hover { background: #f3f4f6; color: var(--text); }
-    body.mode-pc nav.nav-bar button.active {
-      background: #eff6ff;
-      color: var(--primary);
-    }
+    body.mode-pc nav.nav-bar button.active { background: #eff6ff; color: var(--primary); }
     body.mode-pc .sidebar-quick {
       margin-top: auto;
       padding-top: 12px;
@@ -117,24 +107,14 @@
       flex-direction: column;
       gap: 6px;
     }
-    body.mode-pc main {
-      flex: 1;
-      max-width: 1320px;
-      margin: 0 auto;
-      padding: 20px 24px 60px;
-    }
-    /* PC版：レシート入力の2ペインレイアウト */
+    body.mode-pc main { flex: 1; max-width: 1320px; margin: 0 auto; padding: 20px 24px 60px; }
     body.mode-pc .pc-entry-grid {
       display: grid;
       grid-template-columns: 420px 1fr;
       gap: 18px;
       align-items: start;
     }
-    body.mode-pc .pc-sticky-col {
-      position: sticky;
-      top: 72px;
-    }
-    /* PC版：履歴カードを2列表示 */
+    body.mode-pc .pc-sticky-col { position: sticky; top: 72px; }
     body.mode-pc .history-cards-grid {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
@@ -142,9 +122,7 @@
       align-items: start;
     }
 
-    /* =========================================
-       スマホ版 UI (body.mode-mobile)
-    ========================================= */
+    /* スマホ版 UI */
     body.mode-mobile nav.nav-bar {
       position: fixed;
       bottom: 0;
@@ -174,11 +152,7 @@
     body.mode-mobile nav.nav-bar button .nav-ico { font-size: 1.15rem; }
     body.mode-mobile nav.nav-bar button.active { color: var(--primary); }
     body.mode-mobile .sidebar-quick { display: none; }
-    body.mode-mobile main {
-      max-width: 720px;
-      margin: 12px auto 85px;
-      padding: 0 12px;
-    }
+    body.mode-mobile main { max-width: 720px; margin: 12px auto 85px; padding: 0 12px; }
 
     .tab-panel { display: none; }
     .tab-panel.active { display: block; }
@@ -349,7 +323,7 @@
       display: none;
       position: fixed;
       inset: 0;
-      background: rgba(0,0,0,0.55);
+      background: rgba(0,0,0,0.6);
       z-index: 60;
       justify-content: center;
       align-items: center;
@@ -359,7 +333,7 @@
     .modal {
       background: #fff;
       border-radius: 12px;
-      max-width: 680px;
+      max-width: 720px;
       width: 100%;
       padding: 18px;
       max-height: 90vh;
@@ -382,10 +356,7 @@
       cursor: pointer;
       border-bottom: 2px solid transparent;
     }
-    .admin-tabs button.active {
-      color: var(--primary);
-      border-bottom-color: var(--primary);
-    }
+    .admin-tabs button.active { color: var(--primary); border-bottom-color: var(--primary); }
     .admin-pane { display: none; }
     .admin-pane.active { display: block; }
     .tag-list { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
@@ -436,12 +407,11 @@
       <button class="btn btn-header btn-sm" id="ui-mode-btn" onclick="cycleUiMode()">表示: 自動</button>
       <button class="btn btn-header btn-sm" onclick="addSampleData()">＋サンプル</button>
       <button class="btn btn-header btn-sm" onclick="openAdminModal()">管理</button>
-      <button class="btn btn-header btn-sm" id="header-logout-btn" style="display:none;" onclick="logoutPin()">ログアウト</button>
+      <button class="btn btn-header btn-sm" id="header-logout-btn" style="display:none;" onclick="logoutApp()">ログアウト</button>
     </div>
   </header>
 
   <div class="app-shell">
-    <!-- PCは左サイドバー / スマホは下部固定タブバー -->
     <nav class="nav-bar">
       <button class="active" data-tab="entry" onclick="switchTab('entry')"><span class="nav-ico">📝</span><span>レシート入力</span></button>
       <button data-tab="history" onclick="switchTab('history')"><span class="nav-ico">🧾</span><span>履歴・内訳</span></button>
@@ -451,7 +421,7 @@
 
       <div class="sidebar-quick">
         <button onclick="addSampleData()" style="font-size:0.82rem; color:var(--text);">＋ サンプルデータ追加</button>
-        <button id="sidebar-logout-btn" onclick="logoutPin()" style="display:none; font-size:0.82rem; color:var(--danger);">ログアウト</button>
+        <button id="sidebar-logout-btn" onclick="logoutApp()" style="display:none; font-size:0.82rem; color:var(--danger);">ログアウト</button>
       </div>
     </nav>
 
@@ -459,7 +429,6 @@
       <!-- 1. レシート入力 -->
       <section id="tab-entry" class="tab-panel active">
         <div class="pc-entry-grid">
-          <!-- 左ペイン（PCでは固定表示）：基本情報・写真OCR・割引・税・合計 -->
           <div class="pc-sticky-col">
             <div class="card">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
@@ -510,7 +479,6 @@
                 </details>
               </div>
 
-              <!-- 全体割引設定 -->
               <div class="sub-panel">
                 <div class="sub-panel-title"><span>レシート全体の割引・クーポン</span></div>
                 <div class="grid-2">
@@ -525,7 +493,6 @@
                 </div>
               </div>
 
-              <!-- 消費税内訳 -->
               <div class="sub-panel">
                 <div class="sub-panel-title">
                   <span>消費税内訳（8%・10%）</span>
@@ -579,7 +546,6 @@
             </div>
           </div>
 
-          <!-- 右ペイン（PCでは商品リスト専用領域） -->
           <div>
             <div class="card">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
@@ -688,13 +654,13 @@
         <span style="font-size:0.82rem; font-weight:700;">クイック操作（認証不要）</span>
         <div style="display:flex; gap:8px;">
           <button class="btn btn-outline btn-sm" onclick="addSampleData()">サンプル追加</button>
-          <button class="btn btn-danger btn-sm" onclick="logoutPin()">ログアウト</button>
+          <button class="btn btn-danger btn-sm" onclick="logoutApp()">ログアウト</button>
         </div>
       </div>
 
       <!-- 管理パスワード未認証時のロック画面 -->
       <div id="admin-lock-box" style="text-align:center; padding:18px 10px;">
-        <p style="font-size:0.88rem; color:var(--muted); margin-top:0;">詳細設定・バックアップ・データ管理を開くには管理パスワードを入力してください。</p>
+        <p style="font-size:0.88rem; color:var(--muted); margin-top:0;">詳細設定・マスタ管理・バックアップを開くには管理パスワードを入力してください。</p>
         <div style="display:flex; gap:8px; max-width:340px; margin:0 auto;">
           <input type="password" id="admin-pw-input" placeholder="管理パスワード" onkeydown="if(event.key==='Enter') submitAdminPassword()" />
           <button class="btn btn-primary" style="white-space:nowrap;" onclick="submitAdminPassword()">解除</button>
@@ -705,9 +671,9 @@
       <div id="admin-panel-body" style="display:none;">
         <div class="admin-tabs">
           <button class="active" data-atab="general" onclick="switchAdminTab('general')">基本・マスタ</button>
-          <button data-atab="ocr" onclick="switchAdminTab('ocr')">OCR設定</button>
-          <button data-atab="notify" onclick="switchAdminTab('notify')">通知・バックアップ</button>
-          <button data-atab="data" onclick="switchAdminTab('data')">データ・セキュリティ</button>
+          <button data-atab="ocr" onclick="switchAdminTab('ocr')">OCR・通知</button>
+          <button data-atab="system" onclick="switchAdminTab('system')">システム・容量</button>
+          <button data-atab="data" onclick="switchAdminTab('data')">認証・データ</button>
         </div>
 
         <!-- タブ1: 基本・マスタ設定 -->
@@ -731,6 +697,15 @@
           </div>
 
           <div style="margin-bottom:10px;">
+            <label>保管場所一覧</label>
+            <div id="adm-stor-tags" class="tag-list"></div>
+            <div style="display:flex; gap:6px;">
+              <input type="text" id="adm-new-stor" placeholder="例: 野菜室、チルド" />
+              <button class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('storages', 'adm-new-stor')">追加</button>
+            </div>
+          </div>
+
+          <div style="margin-bottom:10px;">
             <label>商品カテゴリ一覧</label>
             <div id="adm-cat-tags" class="tag-list"></div>
             <div style="display:flex; gap:6px;">
@@ -748,10 +723,26 @@
             </div>
           </div>
 
-          <button class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">基本・マスタ設定を保存</button>
+          <button class="btn btn-primary" style="width:100%; margin-bottom:14px;" onclick="saveAdminSettings()">基本・マスタ設定を保存</button>
+
+          <!-- 店舗名の一括統合（表記ゆれ修正） -->
+          <div class="sub-panel" style="margin-bottom:0;">
+            <div class="sub-panel-title"><span>店舗名の表記ゆれ一括統合</span></div>
+            <div class="grid-2" style="margin-bottom:6px;">
+              <div>
+                <label>統合元の店舗名</label>
+                <select id="adm-merge-from"></select>
+              </div>
+              <div>
+                <label>統合先の店舗名</label>
+                <input type="text" id="adm-merge-to" placeholder="統一後の店舗名" />
+              </div>
+            </div>
+            <button class="btn btn-outline btn-sm" style="width:100%;" onclick="mergeStores()">店舗名を一括置換して統合</button>
+          </div>
         </div>
 
-        <!-- タブ2: OCR設定 -->
+        <!-- タブ2: OCR・通知設定 -->
         <div id="apane-ocr" class="admin-pane">
           <div style="margin-bottom:10px;">
             <label>既定のOCRエンジン</label>
@@ -774,16 +765,12 @@
               レシート写真添付時に自動でOCR読み取りを開始する
             </label>
           </div>
-          <button class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">OCR設定を保存</button>
-        </div>
 
-        <!-- タブ3: 通知・バックアップ -->
-        <div id="apane-notify" class="admin-pane">
-          <div style="margin-bottom:10px;">
+          <div style="border-top:1px solid var(--border); padding-top:12px; margin-bottom:10px;">
             <label>Discord Webhook URL（賞味期限アラート送信先）</label>
             <input type="text" id="adm-webhook" placeholder="https://discord.com/api/webhooks/..." />
           </div>
-          <div class="grid-2" style="margin-bottom:10px;">
+          <div class="grid-2" style="margin-bottom:12px;">
             <div>
               <label>通知対象（期限の何日前から）</label>
               <input type="number" id="adm-notify-days" min="0" max="30" />
@@ -792,7 +779,19 @@
               <button class="btn btn-outline" style="width:100%;" onclick="testDiscordNotify()">テスト通知を送信</button>
             </div>
           </div>
-          <button class="btn btn-primary" style="width:100%; margin-bottom:14px;" onclick="saveAdminSettings()">通知設定を保存</button>
+
+          <button class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">OCR・通知設定を保存</button>
+        </div>
+
+        <!-- タブ3: システム・容量・バックアップ -->
+        <div id="apane-system" class="admin-pane">
+          <div id="adm-sys-stats" class="summary-grid" style="margin-bottom:10px;"></div>
+          <div id="adm-lan-urls" class="sub-panel" style="font-size:0.82rem;"></div>
+
+          <div class="sub-panel" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <span id="adm-unused-info" style="font-size:0.82rem;">未使用画像: 確認中...</span>
+            <button class="btn btn-outline btn-sm" onclick="cleanupUnusedImages()">未使用画像を削除して容量確保</button>
+          </div>
 
           <div style="border-top:1px solid var(--border); padding-top:12px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
@@ -803,10 +802,22 @@
           </div>
         </div>
 
-        <!-- タブ4: データ・セキュリティ -->
+        <!-- タブ4: 認証・データ管理 -->
         <div id="apane-data" class="admin-pane">
-          <div style="margin-bottom:12px;">
-            <label>管理画面パスワードの変更</label>
+          <div class="sub-panel">
+            <div class="sub-panel-title"><span>Webアクセス時のパスワード認証</span></div>
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--text); margin-bottom:8px;">
+              <input type="checkbox" id="adm-req-auth" style="width:auto;" />
+              Webサイトを開いたときにパスワード認証を求める
+            </label>
+            <div style="display:flex; gap:6px; margin-bottom:8px;">
+              <input type="password" id="adm-new-app-pw" placeholder="新しいWebログインパスワード（変更時のみ）" />
+              <button class="btn btn-primary btn-sm" style="white-space:nowrap;" onclick="saveAuthSettings()">認証設定を保存</button>
+            </div>
+          </div>
+
+          <div class="sub-panel">
+            <div class="sub-panel-title"><span>管理画面パスワードの変更</span></div>
             <div style="display:flex; gap:6px;">
               <input type="password" id="adm-new-pw" placeholder="新しい管理パスワードを入力" />
               <button class="btn btn-primary btn-sm" style="white-space:nowrap;" onclick="changeAdminPassword()">変更</button>
@@ -839,12 +850,13 @@
     <img id="image-modal-img" style="max-width:95vw; max-height:90vh; border-radius:8px; box-shadow:0 8px 30px rgba(0,0,0,0.4);" />
   </div>
 
-  <!-- 一般PIN認証モーダル -->
-  <div id="pin-modal" class="modal-backdrop">
-    <div class="modal" style="max-width:340px; text-align:center;">
-      <h2 style="margin-top:0;">PINコードを入力</h2>
-      <input type="password" id="pin-input" inputmode="numeric" placeholder="PIN" style="text-align:center; font-size:1.2rem; margin-bottom:10px;" onkeydown="if(event.key==='Enter') submitPin()" />
-      <button class="btn btn-primary" style="width:100%;" onclick="submitPin()">ログイン</button>
+  <!-- Webアクセス認証モーダル -->
+  <div id="login-modal" class="modal-backdrop">
+    <div class="modal" style="max-width:360px; text-align:center;">
+      <h2 style="margin-top:0;">ログイン認証</h2>
+      <p style="font-size:0.84rem; color:var(--muted); margin-top:0;">Webアプリを利用するにはパスワードを入力してください。</p>
+      <input type="password" id="login-pw-input" placeholder="パスワード" style="text-align:center; font-size:1.1rem; margin-bottom:10px;" onkeydown="if(event.key==='Enter') submitAppLogin()" />
+      <button class="btn btn-primary" style="width:100%;" onclick="submitAppLogin()">ログイン</button>
     </div>
   </div>
 
@@ -864,7 +876,7 @@
     };
     let adminDraft = null;
     let isAdminUnlocked = false;
-    let pinRequired = false;
+    let authRequired = true;
 
     let receipts = [];
     let shoppingList = [];
@@ -875,7 +887,7 @@
     let eventSource = null;
 
     // --- PC / スマホ UIモード切替 ---
-    let uiModePref = localStorage.getItem('rm_ui_mode') || 'auto'; // 'auto' | 'pc' | 'mobile'
+    let uiModePref = localStorage.getItem('rm_ui_mode') || 'auto';
 
     function applyUiMode() {
       const btn = document.getElementById('ui-mode-btn');
@@ -951,17 +963,19 @@
 
       const res = await fetch('/api/auth/status');
       const status = await res.json();
-      pinRequired = status.pinRequired;
-      isAdminUnlocked = status.isAdmin;
+      authRequired = Boolean(status.authRequired);
+      isAdminUnlocked = Boolean(status.isAdmin);
 
-      document.getElementById('header-logout-btn').style.display = pinRequired ? 'inline-block' : 'none';
-      document.getElementById('sidebar-logout-btn').style.display = pinRequired ? 'block' : 'none';
+      document.getElementById('header-logout-btn').style.display = authRequired ? 'inline-block' : 'none';
+      document.getElementById('sidebar-logout-btn').style.display = authRequired ? 'block' : 'none';
 
-      if (status.pinRequired && !status.authenticated) {
-        document.getElementById('pin-modal').classList.add('open');
+      // 未認証なら必ずログインモーダルを表示して停止
+      if (authRequired && !status.authenticated) {
+        document.getElementById('login-modal').classList.add('open');
+        setTimeout(() => document.getElementById('login-pw-input').focus(), 50);
         return;
       }
-      document.getElementById('pin-modal').classList.remove('open');
+      document.getElementById('login-modal').classList.remove('open');
 
       await loadSettings();
       resetForm();
@@ -969,11 +983,36 @@
       connectSSE();
     }
 
+    async function submitAppLogin() {
+      const password = document.getElementById('login-pw-input').value;
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password })
+      });
+      if (!res.ok) return showToast('パスワードが正しくありません');
+      document.getElementById('login-pw-input').value = '';
+      await initApp();
+    }
+
+    async function logoutApp() {
+      await fetch('/api/auth/logout', { method: 'POST' });
+      if (eventSource) eventSource.close();
+      isAdminUnlocked = false;
+      closeAdminModal();
+      await initApp();
+      if (!authRequired) {
+        showToast('ログアウトしました（管理画面を再ロックしました）');
+      }
+    }
+
     async function loadSettings() {
       const res = await fetch('/api/settings');
-      if (res.ok) {
-        appSettings = await res.json();
+      if (res.status === 401) {
+        document.getElementById('login-modal').classList.add('open');
+        return;
       }
+      if (res.ok) appSettings = await res.json();
       syncSelectOptionsFromSettings();
     }
 
@@ -991,30 +1030,6 @@
 
       document.getElementById('ocr-engine').value = appSettings.ocrEngine || 'transformers';
       document.getElementById('ocr-auto-run').checked = Boolean(appSettings.ocrAutoRun);
-    }
-
-    async function submitPin() {
-      const pin = document.getElementById('pin-input').value;
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin })
-      });
-      if (!res.ok) return showToast('PINが正しくありません');
-      document.getElementById('pin-input').value = '';
-      await initApp();
-    }
-
-    async function logoutPin() {
-      await fetch('/api/auth/logout', { method: 'POST' });
-      if (eventSource) eventSource.close();
-      isAdminUnlocked = false;
-      closeAdminModal();
-      if (pinRequired) {
-        await initApp();
-      } else {
-        showToast('ログアウトしました（管理ロックを解除済みにリセット）');
-      }
     }
 
     function connectSSE() {
@@ -1035,7 +1050,7 @@
     async function loadAllData() {
       const [rRes, sRes] = await Promise.all([fetch('/api/receipts'), fetch('/api/shopping')]);
       if (rRes.status === 401 || sRes.status === 401) {
-        document.getElementById('pin-modal').classList.add('open');
+        document.getElementById('login-modal').classList.add('open');
         return;
       }
       receipts = await rRes.json();
@@ -1497,10 +1512,10 @@
 
       const taxLabel = r.taxType === '外税' ? '外税' : '内税';
       const parts = [];
-      if (r.tax8Base !== '' && r.tax8Base !== null || r.tax8Amount !== '' && r.tax8Amount !== null) {
+      if ((r.tax8Base !== '' && r.tax8Base !== null) || (r.tax8Amount !== '' && r.tax8Amount !== null)) {
         parts.push(`8%対象額: <strong>${r.tax8Base !== '' && r.tax8Base !== null ? yen(r.tax8Base) : '-'}</strong>（8%税額: <strong>${r.tax8Amount !== '' && r.tax8Amount !== null ? yen(r.tax8Amount) : '-'}</strong>）`);
       }
-      if (r.tax10Base !== '' && r.tax10Base !== null || r.tax10Amount !== '' && r.tax10Amount !== null) {
+      if ((r.tax10Base !== '' && r.tax10Base !== null) || (r.tax10Amount !== '' && r.tax10Amount !== null)) {
         parts.push(`10%対象額: <strong>${r.tax10Base !== '' && r.tax10Base !== null ? yen(r.tax10Base) : '-'}</strong>（10%税額: <strong>${r.tax10Amount !== '' && r.tax10Amount !== null ? yen(r.tax10Amount) : '-'}</strong>）`);
       }
       return `
@@ -1862,17 +1877,40 @@
       document.getElementById('adm-def-tax').value = adminDraft.defaultTaxType || '内税';
       document.getElementById('adm-warn-days').value = adminDraft.expiryWarnDays ?? 3;
 
+      document.getElementById('adm-stor-tags').innerHTML = adminDraft.storages
+        .map((s, idx) => `<span class="tag-chip">${esc(s)} <button onclick="removeMasterTag('storages', ${idx})">×</button></span>`).join('');
       document.getElementById('adm-cat-tags').innerHTML = adminDraft.categories
         .map((c, idx) => `<span class="tag-chip">${esc(c)} <button onclick="removeMasterTag('categories', ${idx})">×</button></span>`).join('');
       document.getElementById('adm-pay-tags').innerHTML = adminDraft.paymentMethods
         .map((p, idx) => `<span class="tag-chip">${esc(p)} <button onclick="removeMasterTag('paymentMethods', ${idx})">×</button></span>`).join('');
 
+      // 店舗統合セレクト
+      const stores = adminDraft.stats?.stores || [];
+      document.getElementById('adm-merge-from').innerHTML = stores.length === 0
+        ? '<option value="">登録済み店舗なし</option>'
+        : stores.map((st) => `<option value="${esc(st.store)}">${esc(st.store)} (${st.count}件)</option>`).join('');
+
+      // OCR・通知
       document.getElementById('adm-ocr-engine').value = adminDraft.ocrEngine || 'transformers';
       document.getElementById('adm-ocr-maxside').value = String(adminDraft.ocrMaxSide || 1260);
       document.getElementById('adm-ocr-autorun').checked = Boolean(adminDraft.ocrAutoRun);
-
       document.getElementById('adm-webhook').value = adminDraft.discordWebhook || '';
       document.getElementById('adm-notify-days').value = adminDraft.notifyDays ?? 3;
+
+      // システム・容量
+      const st = adminDraft.stats || {};
+      document.getElementById('adm-sys-stats').innerHTML = `
+        <div class="stat-card"><div class="label">レシート総数</div><div class="val">${st.receiptCount ?? 0} 件</div></div>
+        <div class="stat-card"><div class="label">商品明細総数</div><div class="val">${st.itemCount ?? 0} 点</div></div>
+        <div class="stat-card"><div class="label">SQLite DB容量</div><div class="val">${st.dbSizeKB ?? 0} KB</div></div>
+        <div class="stat-card"><div class="label">画像保存容量</div><div class="val">${st.uploadSizeMB ?? '0.00'} MB</div></div>
+      `;
+      document.getElementById('adm-unused-info').textContent = `未使用画像ファイル: ${st.unusedCount ?? 0} 件 (${st.unusedSizeMB ?? '0.00'} MB)`;
+
+      const lans = adminDraft.lanAddresses || [];
+      document.getElementById('adm-lan-urls').innerHTML =
+        '<strong>他端末アクセス用URL（同一Wi-Fi内）:</strong><br>' +
+        (lans.length > 0 ? lans.map((u) => `<code>${esc(u)}</code>`).join(' / ') : 'ローカルネットワーク未検出');
 
       const bEl = document.getElementById('adm-backup-list');
       const backups = adminDraft.backups || [];
@@ -1883,6 +1921,9 @@
               <span>${esc(b.filename)} (${b.sizeKB} KB)</span>
               <a class="btn btn-outline btn-sm" href="/api/admin/backups/${encodeURIComponent(b.filename)}">DL</a>
             </div>`).join('');
+
+      // 認証タブ
+      document.getElementById('adm-req-auth').checked = Boolean(adminDraft.requireAppAuth);
     }
 
     function addMasterTag(key, inputId) {
@@ -1902,6 +1943,7 @@
     async function saveAdminSettings() {
       if (!adminDraft) return;
       const payload = {
+        storages: adminDraft.storages,
         categories: adminDraft.categories,
         paymentMethods: adminDraft.paymentMethods,
         defaultPayment: document.getElementById('adm-def-payment').value,
@@ -1923,6 +1965,51 @@
       await loadSettings();
       await loadAdminDetails();
       showToast('設定を保存しました');
+    }
+
+    async function mergeStores() {
+      const fromStore = document.getElementById('adm-merge-from').value;
+      const toStore = document.getElementById('adm-merge-to').value.trim();
+      if (!fromStore || !toStore) return showToast('統合元と統合先の店舗名を指定してください');
+      if (!confirm(`「${fromStore}」のレシートをすべて「${toStore}」に統合しますか？`)) return;
+
+      const res = await fetch('/api/admin/merge-stores', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fromStore, toStore })
+      });
+      const json = await res.json();
+      if (!res.ok) return showToast(json.error || '統合に失敗しました');
+      document.getElementById('adm-merge-to').value = '';
+      await loadAdminDetails();
+      showToast(`${json.updated}件のレシートの店舗名を統合しました`);
+    }
+
+    async function cleanupUnusedImages() {
+      const res = await fetch('/api/admin/cleanup-images', { method: 'POST' });
+      const json = await res.json();
+      if (!res.ok) return showToast('クリーンアップに失敗しました');
+      await loadAdminDetails();
+      showToast(`${json.deleted}件の未使用画像を削除しました`);
+    }
+
+    async function saveAuthSettings() {
+      const requireAppAuth = document.getElementById('adm-req-auth').checked;
+      const newAppPassword = document.getElementById('adm-new-app-pw').value.trim();
+      const payload = { requireAppAuth };
+      if (newAppPassword) payload.newAppPassword = newAppPassword;
+
+      const res = await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) return showToast('認証設定の保存に失敗しました');
+      document.getElementById('adm-new-app-pw').value = '';
+      authRequired = requireAppAuth;
+      document.getElementById('header-logout-btn').style.display = authRequired ? 'inline-block' : 'none';
+      document.getElementById('sidebar-logout-btn').style.display = authRequired ? 'block' : 'none';
+      showToast('Webログイン認証設定を保存しました');
     }
 
     async function changeAdminPassword() {

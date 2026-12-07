@@ -11,7 +11,7 @@ const { recognizeReceipt } = require('./ocr');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const APP_PIN = (process.env.APP_PIN || '').trim();
+const ENV_APP_PASSWORD = (process.env.APP_PIN || '1234').trim();
 const ENV_ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || 'admin1234').trim();
 const NOTIFY_CRON = process.env.NOTIFY_CRON || '0 8 * * *';
 const BACKUP_CRON = process.env.BACKUP_CRON || '0 3 * * *';
@@ -102,6 +102,9 @@ for (const [col, def] of migrations) {
 
 // --- アプリ設定管理 ---
 const DEFAULT_SETTINGS = {
+  requireAppAuth: true,
+  appPassword: ENV_APP_PASSWORD,
+  adminPassword: ENV_ADMIN_PASSWORD,
   categories: ['生鮮・精肉・鮮魚', '野菜・果物', '乳製品・卵', '加工食品・冷凍', '飲料・酒', 'パン・穀物', 'お菓子・デザート', '調味料', '日用品', 'その他'],
   paymentMethods: ['現金', 'クレジットカード', 'PayPay・QR決済', '電子マネー・交通系IC', 'デビットカード', 'ポイント・商品券', 'その他'],
   storages: ['冷蔵', '冷凍', '常温'],
@@ -112,8 +115,7 @@ const DEFAULT_SETTINGS = {
   ocrMaxSide: Number(process.env.OCR_MAX_IMAGE_SIDE || 1260),
   ocrAutoRun: true,
   discordWebhook: (process.env.DISCORD_WEBHOOK_URL || '').trim(),
-  notifyDays: Number(process.env.NOTIFY_DAYS ?? 3),
-  adminPassword: ENV_ADMIN_PASSWORD
+  notifyDays: Number(process.env.NOTIFY_DAYS ?? 3)
 };
 
 function getAppSettings() {
@@ -162,10 +164,11 @@ function broadcastUpdate(type = 'all') {
   }
 }
 
-// --- 認証（一般PIN ＆ 管理画面パスワード） ---
-const APP_AUTH_TOKEN = APP_PIN
-  ? crypto.createHash('sha256').update(`receipt-app:${APP_PIN}`).digest('hex')
-  : null;
+// --- 認証（Webログイン認証 ＆ 管理画面パスワード） ---
+function getAppAuthToken() {
+  const pw = String(getAppSettings().appPassword || ENV_APP_PASSWORD);
+  return crypto.createHash('sha256').update(`receipt-app:${pw}`).digest('hex');
+}
 
 function getAdminToken() {
   const pw = String(getAppSettings().adminPassword || ENV_ADMIN_PASSWORD);
@@ -183,8 +186,9 @@ function parseCookies(req) {
 }
 
 function isAuthenticated(req) {
-  if (!APP_PIN) return true;
-  return parseCookies(req).rm_auth === APP_AUTH_TOKEN;
+  const s = getAppSettings();
+  if (!s.requireAppAuth) return true;
+  return parseCookies(req).rm_auth === getAppAuthToken();
 }
 
 function isAdminAuthenticated(req) {
@@ -194,7 +198,7 @@ function isAdminAuthenticated(req) {
 
 function requireAuth(req, res, next) {
   if (isAuthenticated(req)) return next();
-  res.status(401).json({ error: '認証が必要です' });
+  res.status(401).json({ error: 'ログイン認証が必要です' });
 }
 
 function requireAdmin(req, res, next) {
@@ -227,21 +231,24 @@ app.use('/uploads', requireAuth, express.static(UPLOAD_DIR));
 
 // --- 認証API ---
 app.get('/api/auth/status', (req, res) => {
+  const s = getAppSettings();
   res.json({
-    pinRequired: Boolean(APP_PIN),
+    authRequired: Boolean(s.requireAppAuth),
     authenticated: isAuthenticated(req),
     isAdmin: isAdminAuthenticated(req)
   });
 });
 
 app.post('/api/auth/login', (req, res) => {
-  if (!APP_PIN) return res.json({ ok: true });
-  const { pin } = req.body || {};
-  if (String(pin || '') === APP_PIN) {
-    res.setHeader('Set-Cookie', `rm_auth=${APP_AUTH_TOKEN}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000`);
+  const s = getAppSettings();
+  if (!s.requireAppAuth) return res.json({ ok: true });
+  const { password } = req.body || {};
+  const expected = String(s.appPassword || ENV_APP_PASSWORD);
+  if (String(password || '') === expected) {
+    res.setHeader('Set-Cookie', `rm_auth=${getAppAuthToken()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000`);
     return res.json({ ok: true });
   }
-  res.status(401).json({ error: 'PINが正しくありません' });
+  res.status(401).json({ error: 'パスワードが正しくありません' });
 });
 
 app.post('/api/auth/logout', (req, res) => {
@@ -268,10 +275,45 @@ app.post('/api/admin/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-// --- 設定 API ---
+// --- 設定・システム情報 API ---
 app.get('/api/settings', requireAuth, (req, res) => {
   res.json(getPublicSettings());
 });
+
+function getStorageStats() {
+  const usedPaths = new Set(
+    db.prepare("SELECT DISTINCT image_path FROM receipts WHERE image_path != ''").all().map((r) => path.basename(r.image_path))
+  );
+  const uploadFiles = fs.readdirSync(UPLOAD_DIR);
+  let totalUploadBytes = 0;
+  let unusedCount = 0;
+  let unusedBytes = 0;
+
+  for (const f of uploadFiles) {
+    const stat = fs.statSync(path.join(UPLOAD_DIR, f));
+    totalUploadBytes += stat.size;
+    if (!usedPaths.has(f)) {
+      unusedCount++;
+      unusedBytes += stat.size;
+    }
+  }
+
+  const dbSizeKB = fs.existsSync(DB_PATH) ? Math.round(fs.statSync(DB_PATH).size / 1024) : 0;
+  const receiptCount = db.prepare('SELECT COUNT(*) AS c FROM receipts').get().c;
+  const itemCount = db.prepare('SELECT COUNT(*) AS c FROM items').get().c;
+  const stores = db.prepare('SELECT store, COUNT(*) AS count FROM receipts GROUP BY store ORDER BY count DESC').all();
+
+  return {
+    dbSizeKB,
+    receiptCount,
+    itemCount,
+    uploadCount: uploadFiles.length,
+    uploadSizeMB: (totalUploadBytes / (1024 * 1024)).toFixed(2),
+    unusedCount,
+    unusedSizeMB: (unusedBytes / (1024 * 1024)).toFixed(2),
+    stores
+  };
+}
 
 app.get('/api/admin/settings', requireAdmin, (req, res) => {
   const s = getAppSettings();
@@ -286,9 +328,12 @@ app.get('/api/admin/settings', requireAdmin, (req, res) => {
 
   res.json({
     ...getPublicSettings(),
+    requireAppAuth: Boolean(s.requireAppAuth),
     discordWebhook: s.discordWebhook || '',
     notifyDays: Number(s.notifyDays ?? 3),
-    backups
+    backups,
+    stats: getStorageStats(),
+    lanAddresses: getLanAddresses().map((ip) => `http://${ip}:${PORT}`)
   });
 });
 
@@ -296,6 +341,7 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
   const body = req.body || {};
   const updates = {};
 
+  if (typeof body.requireAppAuth === 'boolean') updates.requireAppAuth = body.requireAppAuth;
   if (Array.isArray(body.categories) && body.categories.length > 0) updates.categories = body.categories;
   if (Array.isArray(body.paymentMethods) && body.paymentMethods.length > 0) updates.paymentMethods = body.paymentMethods;
   if (Array.isArray(body.storages) && body.storages.length > 0) updates.storages = body.storages;
@@ -308,18 +354,55 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
   if (typeof body.discordWebhook === 'string') updates.discordWebhook = body.discordWebhook.trim();
   if (body.notifyDays !== undefined) updates.notifyDays = Math.max(0, Number(body.notifyDays) || 3);
 
-  let passwordChanged = false;
+  const cookiesToSet = [];
+  if (typeof body.newAppPassword === 'string' && body.newAppPassword.trim().length > 0) {
+    updates.appPassword = body.newAppPassword.trim();
+  }
   if (typeof body.newAdminPassword === 'string' && body.newAdminPassword.trim().length > 0) {
     updates.adminPassword = body.newAdminPassword.trim();
-    passwordChanged = true;
   }
 
   saveAppSettings(updates);
-  if (passwordChanged) {
-    res.setHeader('Set-Cookie', `rm_admin=${getAdminToken()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400`);
+
+  if (updates.appPassword) {
+    cookiesToSet.push(`rm_auth=${getAppAuthToken()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000`);
   }
+  if (updates.adminPassword) {
+    cookiesToSet.push(`rm_admin=${getAdminToken()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400`);
+  }
+  if (cookiesToSet.length > 0) {
+    res.setHeader('Set-Cookie', cookiesToSet);
+  }
+
   broadcastUpdate('settings');
   res.json({ ok: true });
+});
+
+// 店舗名の一括統合（表記ゆれ修正）
+app.post('/api/admin/merge-stores', requireAdmin, (req, res) => {
+  const { fromStore, toStore } = req.body || {};
+  if (!fromStore || !toStore || fromStore.trim() === toStore.trim()) {
+    return res.status(400).json({ error: '統合元と統合先の店舗名を正しく指定してください' });
+  }
+  const info = db.prepare('UPDATE receipts SET store = ? WHERE store = ?').run(toStore.trim(), fromStore.trim());
+  broadcastUpdate('receipts');
+  res.json({ ok: true, updated: info.changes });
+});
+
+// 未使用画像の一括削除
+app.post('/api/admin/cleanup-images', requireAdmin, (req, res) => {
+  const usedPaths = new Set(
+    db.prepare("SELECT DISTINCT image_path FROM receipts WHERE image_path != ''").all().map((r) => path.basename(r.image_path))
+  );
+  const uploadFiles = fs.readdirSync(UPLOAD_DIR);
+  let deleted = 0;
+  for (const f of uploadFiles) {
+    if (!usedPaths.has(f)) {
+      fs.unlinkSync(path.join(UPLOAD_DIR, f));
+      deleted++;
+    }
+  }
+  res.json({ ok: true, deleted });
 });
 
 // --- SSE ---
@@ -528,7 +611,6 @@ app.get('/api/receipts', requireAuth, (req, res) => {
   res.json(getAllReceipts());
 });
 
-// 新規登録（サンプル追加も含め誰でも利用可能）
 app.post('/api/receipts', requireAuth, (req, res) => {
   const receipt = req.body;
   if (!receipt || !receipt.store || !Array.isArray(receipt.items)) {
@@ -743,10 +825,12 @@ function getLanAddresses() {
 }
 
 app.listen(PORT, '0.0.0.0', () => {
+  const s = getAppSettings();
   console.log('==========================================');
   console.log('レシート＆賞味期限管理サーバー (SQLite版) 起動');
-  console.log(`ローカルアクセス : http://localhost:${PORT}`);
-  getLanAddresses().forEach((ip) => console.log(`他端末アクセス   : http://${ip}:${PORT}`));
-  console.log(`管理パスワード   : ${getAppSettings().adminPassword}`);
+  console.log(`ローカルアクセス     : http://localhost:${PORT}`);
+  getLanAddresses().forEach((ip) => console.log(`他端末アクセス       : http://${ip}:${PORT}`));
+  console.log(`Webログイン認証      : ${s.requireAppAuth ? `有効 (パスワード: ${s.appPassword})` : '無効'}`);
+  console.log(`管理画面パスワード   : ${s.adminPassword}`);
   console.log('==========================================');
 });
