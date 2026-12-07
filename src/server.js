@@ -12,9 +12,8 @@ const { recognizeReceipt } = require('./ocr');
 const app = express();
 const PORT = process.env.PORT || 3000;
 const APP_PIN = (process.env.APP_PIN || '').trim();
-const DISCORD_WEBHOOK_URL = (process.env.DISCORD_WEBHOOK_URL || '').trim();
+const ENV_ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || 'admin1234').trim();
 const NOTIFY_CRON = process.env.NOTIFY_CRON || '0 8 * * *';
-const NOTIFY_DAYS = Number(process.env.NOTIFY_DAYS ?? 3);
 const BACKUP_CRON = process.env.BACKUP_CRON || '0 3 * * *';
 
 const DATA_DIR = path.join(__dirname, 'data');
@@ -34,6 +33,14 @@ db.exec(`
     id TEXT PRIMARY KEY,
     date TEXT NOT NULL,
     store TEXT NOT NULL,
+    payment_method TEXT DEFAULT '現金',
+    overall_discount INTEGER DEFAULT 0,
+    overall_discount_reason TEXT DEFAULT '',
+    tax_type TEXT DEFAULT '内税',
+    tax8_base INTEGER,
+    tax8_amount INTEGER,
+    tax10_base INTEGER,
+    tax10_amount INTEGER,
     manual_total INTEGER,
     memo TEXT DEFAULT '',
     image_path TEXT DEFAULT '',
@@ -66,11 +73,16 @@ db.exec(`
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
   );
 
+  CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_items_receipt ON items(receipt_id);
   CREATE INDEX IF NOT EXISTS idx_items_expiry ON items(expiry_date);
 `);
 
-// 既存DBへの安全なカラム追加マイグレーション
+// 既存DBマイグレーション
 const existingCols = new Set(db.prepare('PRAGMA table_info(receipts)').all().map((c) => c.name));
 const migrations = [
   ['payment_method', "TEXT DEFAULT '現金'"],
@@ -88,7 +100,59 @@ for (const [col, def] of migrations) {
   }
 }
 
-// --- SSE（リアルタイム同期）管理 ---
+// --- アプリ設定管理 ---
+const DEFAULT_SETTINGS = {
+  categories: ['生鮮・精肉・鮮魚', '野菜・果物', '乳製品・卵', '加工食品・冷凍', '飲料・酒', 'パン・穀物', 'お菓子・デザート', '調味料', '日用品', 'その他'],
+  paymentMethods: ['現金', 'クレジットカード', 'PayPay・QR決済', '電子マネー・交通系IC', 'デビットカード', 'ポイント・商品券', 'その他'],
+  storages: ['冷蔵', '冷凍', '常温'],
+  defaultPayment: '現金',
+  defaultTaxType: '内税',
+  expiryWarnDays: 3,
+  ocrEngine: 'transformers',
+  ocrMaxSide: Number(process.env.OCR_MAX_IMAGE_SIDE || 1260),
+  ocrAutoRun: true,
+  discordWebhook: (process.env.DISCORD_WEBHOOK_URL || '').trim(),
+  notifyDays: Number(process.env.NOTIFY_DAYS ?? 3),
+  adminPassword: ENV_ADMIN_PASSWORD
+};
+
+function getAppSettings() {
+  const rows = db.prepare('SELECT key, value FROM settings').all();
+  const stored = {};
+  for (const r of rows) {
+    try { stored[r.key] = JSON.parse(r.value); } catch { stored[r.key] = r.value; }
+  }
+  return { ...DEFAULT_SETTINGS, ...stored };
+}
+
+function getPublicSettings() {
+  const s = getAppSettings();
+  return {
+    categories: s.categories,
+    paymentMethods: s.paymentMethods,
+    storages: s.storages,
+    defaultPayment: s.defaultPayment,
+    defaultTaxType: s.defaultTaxType,
+    expiryWarnDays: Number(s.expiryWarnDays) || 3,
+    ocrEngine: s.ocrEngine,
+    ocrMaxSide: Number(s.ocrMaxSide) || 1260,
+    ocrAutoRun: Boolean(s.ocrAutoRun)
+  };
+}
+
+function saveAppSettings(partial) {
+  const upsert = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  const tx = db.transaction((obj) => {
+    for (const [k, v] of Object.entries(obj)) {
+      if (k in DEFAULT_SETTINGS && v !== undefined) {
+        upsert.run(k, JSON.stringify(v));
+      }
+    }
+  });
+  tx(partial);
+}
+
+// --- SSE（リアルタイム同期） ---
 const sseClients = new Set();
 
 function broadcastUpdate(type = 'all') {
@@ -98,32 +162,44 @@ function broadcastUpdate(type = 'all') {
   }
 }
 
-// --- 簡易認証（PINロック） ---
-const AUTH_TOKEN = APP_PIN
+// --- 認証（一般PIN ＆ 管理画面パスワード） ---
+const APP_AUTH_TOKEN = APP_PIN
   ? crypto.createHash('sha256').update(`receipt-app:${APP_PIN}`).digest('hex')
   : null;
+
+function getAdminToken() {
+  const pw = String(getAppSettings().adminPassword || ENV_ADMIN_PASSWORD);
+  return crypto.createHash('sha256').update(`receipt-admin:${pw}`).digest('hex');
+}
 
 function parseCookies(req) {
   const header = req.headers.cookie || '';
   const map = {};
   header.split(';').forEach((part) => {
     const idx = part.indexOf('=');
-    if (idx > 0) {
-      map[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
-    }
+    if (idx > 0) map[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
   });
   return map;
 }
 
 function isAuthenticated(req) {
   if (!APP_PIN) return true;
-  const cookies = parseCookies(req);
-  return cookies.rm_auth === AUTH_TOKEN;
+  return parseCookies(req).rm_auth === APP_AUTH_TOKEN;
+}
+
+function isAdminAuthenticated(req) {
+  if (!isAuthenticated(req)) return false;
+  return parseCookies(req).rm_admin === getAdminToken();
 }
 
 function requireAuth(req, res, next) {
   if (isAuthenticated(req)) return next();
   res.status(401).json({ error: '認証が必要です' });
+}
+
+function requireAdmin(req, res, next) {
+  if (isAdminAuthenticated(req)) return next();
+  res.status(403).json({ error: '管理画面パスワードの認証が必要です' });
 }
 
 // --- Multer（レシート画像アップロード） ---
@@ -137,7 +213,7 @@ const storage = multer.diskStorage({
 });
 const upload = multer({
   storage,
-  limits: { fileSize: 10 * 1024 * 1024 },
+  limits: { fileSize: 15 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     if (file.mimetype.startsWith('image/')) cb(null, true);
     else cb(new Error('画像ファイルのみアップロードできます'));
@@ -154,8 +230,7 @@ app.get('/api/auth/status', (req, res) => {
   res.json({
     pinRequired: Boolean(APP_PIN),
     authenticated: isAuthenticated(req),
-    webhookConfigured: Boolean(DISCORD_WEBHOOK_URL),
-    geminiConfigured: Boolean((process.env.GEMINI_API_KEY || '').trim())
+    isAdmin: isAdminAuthenticated(req)
   });
 });
 
@@ -163,18 +238,91 @@ app.post('/api/auth/login', (req, res) => {
   if (!APP_PIN) return res.json({ ok: true });
   const { pin } = req.body || {};
   if (String(pin || '') === APP_PIN) {
-    res.setHeader('Set-Cookie', `rm_auth=${AUTH_TOKEN}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000`);
+    res.setHeader('Set-Cookie', `rm_auth=${APP_AUTH_TOKEN}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000`);
     return res.json({ ok: true });
   }
   res.status(401).json({ error: 'PINが正しくありません' });
 });
 
 app.post('/api/auth/logout', (req, res) => {
-  res.setHeader('Set-Cookie', 'rm_auth=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+  res.setHeader('Set-Cookie', [
+    'rm_auth=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0',
+    'rm_admin=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'
+  ]);
   res.json({ ok: true });
 });
 
-// --- SSE エンドポイント ---
+// --- 管理画面パスワード認証 API ---
+app.post('/api/admin/login', requireAuth, (req, res) => {
+  const { password } = req.body || {};
+  const currentPw = String(getAppSettings().adminPassword || ENV_ADMIN_PASSWORD);
+  if (String(password || '') === currentPw) {
+    res.setHeader('Set-Cookie', `rm_admin=${getAdminToken()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400`);
+    return res.json({ ok: true });
+  }
+  res.status(401).json({ error: '管理パスワードが正しくありません' });
+});
+
+app.post('/api/admin/logout', (req, res) => {
+  res.setHeader('Set-Cookie', 'rm_admin=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+  res.json({ ok: true });
+});
+
+// --- 設定 API ---
+app.get('/api/settings', requireAuth, (req, res) => {
+  res.json(getPublicSettings());
+});
+
+app.get('/api/admin/settings', requireAdmin, (req, res) => {
+  const s = getAppSettings();
+  const backups = fs.readdirSync(BACKUP_DIR)
+    .filter((f) => f.endsWith('.db'))
+    .sort()
+    .reverse()
+    .map((f) => {
+      const stat = fs.statSync(path.join(BACKUP_DIR, f));
+      return { filename: f, sizeKB: Math.round(stat.size / 1024), mtime: stat.mtime };
+    });
+
+  res.json({
+    ...getPublicSettings(),
+    discordWebhook: s.discordWebhook || '',
+    notifyDays: Number(s.notifyDays ?? 3),
+    backups
+  });
+});
+
+app.post('/api/admin/settings', requireAdmin, (req, res) => {
+  const body = req.body || {};
+  const updates = {};
+
+  if (Array.isArray(body.categories) && body.categories.length > 0) updates.categories = body.categories;
+  if (Array.isArray(body.paymentMethods) && body.paymentMethods.length > 0) updates.paymentMethods = body.paymentMethods;
+  if (Array.isArray(body.storages) && body.storages.length > 0) updates.storages = body.storages;
+  if (typeof body.defaultPayment === 'string') updates.defaultPayment = body.defaultPayment;
+  if (body.defaultTaxType === '内税' || body.defaultTaxType === '外税') updates.defaultTaxType = body.defaultTaxType;
+  if (body.expiryWarnDays !== undefined) updates.expiryWarnDays = Math.max(0, Number(body.expiryWarnDays) || 3);
+  if (body.ocrEngine === 'transformers' || body.ocrEngine === 'tesseract') updates.ocrEngine = body.ocrEngine;
+  if (body.ocrMaxSide !== undefined) updates.ocrMaxSide = Math.min(2400, Math.max(480, Number(body.ocrMaxSide) || 1260));
+  if (typeof body.ocrAutoRun === 'boolean') updates.ocrAutoRun = body.ocrAutoRun;
+  if (typeof body.discordWebhook === 'string') updates.discordWebhook = body.discordWebhook.trim();
+  if (body.notifyDays !== undefined) updates.notifyDays = Math.max(0, Number(body.notifyDays) || 3);
+
+  let passwordChanged = false;
+  if (typeof body.newAdminPassword === 'string' && body.newAdminPassword.trim().length > 0) {
+    updates.adminPassword = body.newAdminPassword.trim();
+    passwordChanged = true;
+  }
+
+  saveAppSettings(updates);
+  if (passwordChanged) {
+    res.setHeader('Set-Cookie', `rm_admin=${getAdminToken()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400`);
+  }
+  broadcastUpdate('settings');
+  res.json({ ok: true });
+});
+
+// --- SSE ---
 app.get('/api/events', requireAuth, (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
@@ -183,33 +331,10 @@ app.get('/api/events', requireAuth, (req, res) => {
 
   sseClients.add(res);
   const keepAlive = setInterval(() => res.write(': ping\n\n'), 25000);
-
   req.on('close', () => {
     clearInterval(keepAlive);
     sseClients.delete(res);
   });
-});
-
-// --- OCR 読み取り API ---
-app.post('/api/ocr', requireAuth, async (req, res) => {
-  try {
-    const { imagePath, engine = 'auto' } = req.body || {};
-    if (!imagePath || typeof imagePath !== 'string' || !imagePath.startsWith('/uploads/')) {
-      return res.status(400).json({ error: '有効な画像パスを指定してください' });
-    }
-    // パストラバーサル防止のためファイル名のみ抽出して uploads 内を検証
-    const safeName = path.basename(imagePath);
-    const fullPath = path.join(UPLOAD_DIR, safeName);
-    if (!fs.existsSync(fullPath)) {
-      return res.status(404).json({ error: '対象の画像ファイルが見つかりません' });
-    }
-
-    const result = await recognizeReceipt(fullPath, engine);
-    res.json(result);
-  } catch (err) {
-    console.error('[OCR Error]', err);
-    res.status(500).json({ error: err.message || 'OCR解析に失敗しました' });
-  }
 });
 
 // --- DB ヘルパー ---
@@ -363,15 +488,39 @@ function deleteImageFileIfUnused(imagePath) {
   const count = db.prepare('SELECT COUNT(*) AS c FROM receipts WHERE image_path = ?').get(imagePath).c;
   if (count > 0) return;
   const full = path.join(UPLOAD_DIR, path.basename(imagePath));
-  if (fs.existsSync(full)) {
-    fs.unlink(full, () => {});
-  }
+  if (fs.existsSync(full)) fs.unlink(full, () => {});
 }
 
-// --- 画像アップロード API ---
+// --- 画像アップロード & OCR API ---
 app.post('/api/upload', requireAuth, upload.single('image'), (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'ファイルがありません' });
   res.json({ imagePath: `/uploads/${req.file.filename}` });
+});
+
+app.post('/api/ocr', requireAuth, async (req, res) => {
+  try {
+    const { imagePath, engine = 'auto' } = req.body || {};
+    if (!imagePath || typeof imagePath !== 'string' || !imagePath.startsWith('/uploads/')) {
+      return res.status(400).json({ error: '有効な画像パスを指定してください' });
+    }
+    const safeName = path.basename(imagePath);
+    const fullPath = path.join(UPLOAD_DIR, safeName);
+    if (!fs.existsSync(fullPath)) {
+      return res.status(404).json({ error: '対象の画像ファイルが見つかりません' });
+    }
+
+    const s = getAppSettings();
+    const targetEngine = engine === 'auto' ? s.ocrEngine : engine;
+    const result = await recognizeReceipt(fullPath, targetEngine, {
+      maxSide: Number(s.ocrMaxSide) || 1260,
+      categories: s.categories,
+      paymentMethods: s.paymentMethods
+    });
+    res.json(result);
+  } catch (err) {
+    console.error('[OCR Error]', err);
+    res.status(500).json({ error: err.message || 'OCR解析に失敗しました' });
+  }
 });
 
 // --- レシート API ---
@@ -379,6 +528,7 @@ app.get('/api/receipts', requireAuth, (req, res) => {
   res.json(getAllReceipts());
 });
 
+// 新規登録（サンプル追加も含め誰でも利用可能）
 app.post('/api/receipts', requireAuth, (req, res) => {
   const receipt = req.body;
   if (!receipt || !receipt.store || !Array.isArray(receipt.items)) {
@@ -424,22 +574,18 @@ app.patch('/api/receipts/:receiptId/items/:itemId', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/import', requireAuth, (req, res) => {
+// 管理権限が必要なデータ操作
+app.post('/api/import', requireAdmin, (req, res) => {
   const { mode, data } = req.body;
   if (!Array.isArray(data)) return res.status(400).json({ error: 'JSONは配列形式である必要があります' });
 
   const runImport = db.transaction(() => {
-    if (mode === 'overwrite') {
-      db.prepare('DELETE FROM receipts').run();
-    }
+    if (mode === 'overwrite') db.prepare('DELETE FROM receipts').run();
     for (const r of data) {
       const id = r.id || `r_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
       const exists = db.prepare('SELECT id FROM receipts WHERE id = ?').get(id);
-      if (exists) {
-        updateReceiptTx(id, { ...r, id });
-      } else {
-        insertReceiptTx({ ...r, id });
-      }
+      if (exists) updateReceiptTx(id, { ...r, id });
+      else insertReceiptTx({ ...r, id });
     }
   });
   runImport();
@@ -447,7 +593,7 @@ app.post('/api/import', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-app.delete('/api/receipts', requireAuth, (req, res) => {
+app.delete('/api/receipts', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM receipts').run();
   broadcastUpdate('receipts');
   res.json({ ok: true });
@@ -472,12 +618,8 @@ app.post('/api/shopping', requireAuth, (req, res) => {
 app.patch('/api/shopping/:id', requireAuth, (req, res) => {
   const { id } = req.params;
   const { checked, qty } = req.body || {};
-  if (typeof checked === 'boolean') {
-    db.prepare('UPDATE shopping_list SET checked = ? WHERE id = ?').run(checked ? 1 : 0, id);
-  }
-  if (qty !== undefined) {
-    db.prepare('UPDATE shopping_list SET qty = ? WHERE id = ?').run(Math.max(1, Number(qty) || 1), id);
-  }
+  if (typeof checked === 'boolean') db.prepare('UPDATE shopping_list SET checked = ? WHERE id = ?').run(checked ? 1 : 0, id);
+  if (qty !== undefined) db.prepare('UPDATE shopping_list SET qty = ? WHERE id = ?').run(Math.max(1, Number(qty) || 1), id);
   broadcastUpdate('shopping');
   res.json({ ok: true });
 });
@@ -489,33 +631,25 @@ app.delete('/api/shopping/:id', requireAuth, (req, res) => {
 });
 
 app.delete('/api/shopping', requireAuth, (req, res) => {
-  if (req.query.onlyChecked === '1') {
-    db.prepare('DELETE FROM shopping_list WHERE checked = 1').run();
-  } else {
-    db.prepare('DELETE FROM shopping_list').run();
-  }
+  if (req.query.onlyChecked === '1') db.prepare('DELETE FROM shopping_list WHERE checked = 1').run();
+  else db.prepare('DELETE FROM shopping_list').run();
   broadcastUpdate('shopping');
   res.json({ ok: true });
 });
 
-// --- 自動バックアップ機能 ---
+// --- バックアップ＆Discord通知 ---
 async function runBackup() {
   const now = new Date();
-  const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
+  const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
   const dest = path.join(BACKUP_DIR, `receipts_${stamp}.db`);
   await db.backup(dest);
 
-  // 直近14世代のみ保持
-  const files = fs.readdirSync(BACKUP_DIR)
-    .filter((f) => f.endsWith('.db'))
-    .sort()
-    .reverse();
-  files.slice(14).forEach((f) => fs.unlinkSync(path.join(BACKUP_DIR, f)));
-  console.log(`[Backup] 保存完了: ${dest}`);
+  const files = fs.readdirSync(BACKUP_DIR).filter((f) => f.endsWith('.db')).sort().reverse();
+  files.slice(20).forEach((f) => fs.unlinkSync(path.join(BACKUP_DIR, f)));
   return path.basename(dest);
 }
 
-app.post('/api/admin/backup', requireAuth, async (req, res) => {
+app.post('/api/admin/backup', requireAdmin, async (req, res) => {
   try {
     const filename = await runBackup();
     res.json({ ok: true, filename });
@@ -525,26 +659,37 @@ app.post('/api/admin/backup', requireAuth, async (req, res) => {
   }
 });
 
-// --- Discord 期限通知機能 ---
+app.get('/api/admin/backups/:filename', requireAdmin, (req, res) => {
+  const safeName = path.basename(req.params.filename);
+  const fullPath = path.join(BACKUP_DIR, safeName);
+  if (!safeName.endsWith('.db') || !fs.existsSync(fullPath)) {
+    return res.status(404).json({ error: 'バックアップファイルが見つかりません' });
+  }
+  res.download(fullPath, safeName);
+});
+
 function getTodayJST() {
-  const d = new Date(Date.now() + 9 * 3600 * 1000);
-  return d.toISOString().slice(0, 10);
+  return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
 async function sendExpiryNotification(isTest = false) {
-  if (!DISCORD_WEBHOOK_URL) {
-    if (isTest) throw new Error('DISCORD_WEBHOOK_URL が未設定です');
+  const s = getAppSettings();
+  const webhookUrl = (s.discordWebhook || '').trim();
+  const notifyDays = Number(s.notifyDays ?? 3);
+
+  if (!webhookUrl) {
+    if (isTest) throw new Error('Discord Webhook URL が設定されていません');
     return;
   }
+
   const today = getTodayJST();
   const limitDate = new Date(today + 'T00:00:00Z');
-  limitDate.setUTCDate(limitDate.getUTCDate() + NOTIFY_DAYS);
+  limitDate.setUTCDate(limitDate.getUTCDate() + notifyDays);
   const limitStr = limitDate.toISOString().slice(0, 10);
 
   const rows = db.prepare(`
-    SELECT i.name, i.expiry_date, i.storage, r.store
+    SELECT i.name, i.expiry_date, i.storage
     FROM items i
-    JOIN receipts r ON r.id = i.receipt_id
     WHERE i.status = 'active' AND i.expiry_date != '' AND i.expiry_date <= ?
     ORDER BY i.expiry_date ASC
   `).all(limitStr);
@@ -559,18 +704,17 @@ async function sendExpiryNotification(isTest = false) {
 
   const content = rows.length > 0
     ? `**賞味期限アラート（${today}）**\n${lines.join('\n')}`
-    : `**テスト通知（${today}）**\n現在、${NOTIFY_DAYS}日以内に期限が切れる食材はありません。`;
+    : `**テスト通知（${today}）**\n現在、${notifyDays}日以内に期限が切れる食材はありません。`;
 
-  const resp = await fetch(DISCORD_WEBHOOK_URL, {
+  const resp = await fetch(webhookUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ content })
   });
   if (!resp.ok) throw new Error(`Webhook送信失敗: HTTP ${resp.status}`);
-  console.log(`[Notify] Discord通知送信完了 (${rows.length}件)`);
 }
 
-app.post('/api/admin/notify-test', requireAuth, async (req, res) => {
+app.post('/api/admin/notify-test', requireAdmin, async (req, res) => {
   try {
     await sendExpiryNotification(true);
     res.json({ ok: true });
@@ -579,11 +723,10 @@ app.post('/api/admin/notify-test', requireAuth, async (req, res) => {
   }
 });
 
-// Cron スケジュール登録
 if (cron.validate(BACKUP_CRON)) {
   cron.schedule(BACKUP_CRON, () => runBackup().catch(console.error));
 }
-if (DISCORD_WEBHOOK_URL && cron.validate(NOTIFY_CRON)) {
+if (cron.validate(NOTIFY_CRON)) {
   cron.schedule(NOTIFY_CRON, () => sendExpiryNotification(false).catch(console.error));
 }
 
@@ -604,8 +747,6 @@ app.listen(PORT, '0.0.0.0', () => {
   console.log('レシート＆賞味期限管理サーバー (SQLite版) 起動');
   console.log(`ローカルアクセス : http://localhost:${PORT}`);
   getLanAddresses().forEach((ip) => console.log(`他端末アクセス   : http://${ip}:${PORT}`));
-  console.log(`PIN認証          : ${APP_PIN ? '有効' : '無効（.envのAPP_PINで設定可能）'}`);
-  console.log(`Discord通知      : ${DISCORD_WEBHOOK_URL ? `有効 (${NOTIFY_CRON})` : '無効'}`);
-  console.log(`自動バックアップ : 有効 (${BACKUP_CRON})`);
+  console.log(`管理パスワード   : ${getAppSettings().adminPassword}`);
   console.log('==========================================');
 });

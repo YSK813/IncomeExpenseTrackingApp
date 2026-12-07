@@ -20,6 +20,7 @@
       --warn: #d97706;
       --success: #16a34a;
       --radius: 10px;
+      --sidebar-w: 230px;
     }
     * { box-sizing: border-box; }
     body {
@@ -29,23 +30,26 @@
       color: var(--text);
       line-height: 1.5;
     }
+
+    /* ヘッダー */
     header {
       background: var(--primary);
       color: #fff;
-      padding: 12px 16px;
+      padding: 11px 16px;
       display: flex;
       justify-content: space-between;
       align-items: center;
       position: sticky;
       top: 0;
-      z-index: 20;
+      z-index: 30;
       box-shadow: 0 2px 6px rgba(0,0,0,0.12);
     }
     header h1 { margin: 0; font-size: 1.05rem; display: flex; align-items: center; gap: 8px; }
     .sync-dot { width: 9px; height: 9px; border-radius: 50%; background: #9ca3af; display: inline-block; }
     .sync-dot.online { background: #4ade80; box-shadow: 0 0 6px #4ade80; }
-    .header-actions { display: flex; gap: 6px; }
+    .header-actions { display: flex; gap: 6px; align-items: center; }
 
+    /* ボタン */
     .btn {
       border: 1px solid transparent;
       border-radius: 7px;
@@ -60,32 +64,122 @@
     .btn-outline { background: #fff; color: var(--text); border-color: var(--border); }
     .btn-outline:hover { background: #f3f4f6; }
     .btn-header { background: rgba(255,255,255,0.18); color: #fff; border-color: rgba(255,255,255,0.35); }
+    .btn-header:hover { background: rgba(255,255,255,0.28); }
     .btn-danger { background: var(--danger); color: #fff; }
     .btn-success { background: var(--success); color: #fff; }
     .btn-sm { padding: 4px 8px; font-size: 0.76rem; }
 
-    nav.tabs {
-      display: grid;
-      grid-template-columns: repeat(5, 1fr);
+    /* =========================================
+       PC版 UI (body.mode-pc)
+    ========================================= */
+    body.mode-pc .app-shell {
+      display: flex;
+      min-height: calc(100vh - 52px);
+    }
+    body.mode-pc nav.nav-bar {
+      width: var(--sidebar-w);
+      flex-shrink: 0;
       background: #fff;
-      border-bottom: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+      padding: 16px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
       position: sticky;
       top: 52px;
-      z-index: 15;
+      height: calc(100vh - 52px);
     }
-    nav.tabs button {
+    body.mode-pc nav.nav-bar button {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
       border: none;
       background: none;
-      padding: 11px 2px;
-      font-size: 0.82rem;
+      padding: 11px 14px;
+      border-radius: 8px;
+      font-size: 0.94rem;
       font-weight: 700;
       color: var(--muted);
       cursor: pointer;
-      border-bottom: 3px solid transparent;
+      text-align: left;
     }
-    nav.tabs button.active { color: var(--primary); border-bottom-color: var(--primary); }
+    body.mode-pc nav.nav-bar button:hover { background: #f3f4f6; color: var(--text); }
+    body.mode-pc nav.nav-bar button.active {
+      background: #eff6ff;
+      color: var(--primary);
+    }
+    body.mode-pc .sidebar-quick {
+      margin-top: auto;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    body.mode-pc main {
+      flex: 1;
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 20px 24px 60px;
+    }
+    /* PC版：レシート入力の2ペインレイアウト */
+    body.mode-pc .pc-entry-grid {
+      display: grid;
+      grid-template-columns: 420px 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+    body.mode-pc .pc-sticky-col {
+      position: sticky;
+      top: 72px;
+    }
+    /* PC版：履歴カードを2列表示 */
+    body.mode-pc .history-cards-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 14px;
+      align-items: start;
+    }
 
-    main { max-width: 920px; margin: 14px auto 70px; padding: 0 12px; }
+    /* =========================================
+       スマホ版 UI (body.mode-mobile)
+    ========================================= */
+    body.mode-mobile nav.nav-bar {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      background: #fff;
+      border-top: 1px solid var(--border);
+      z-index: 25;
+      padding-bottom: env(safe-area-inset-bottom);
+      box-shadow: 0 -2px 8px rgba(0,0,0,0.06);
+    }
+    body.mode-mobile nav.nav-bar button {
+      border: none;
+      background: none;
+      padding: 8px 2px 6px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--muted);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+    }
+    body.mode-mobile nav.nav-bar button .nav-ico { font-size: 1.15rem; }
+    body.mode-mobile nav.nav-bar button.active { color: var(--primary); }
+    body.mode-mobile .sidebar-quick { display: none; }
+    body.mode-mobile main {
+      max-width: 720px;
+      margin: 12px auto 85px;
+      padding: 0 12px;
+    }
+
     .tab-panel { display: none; }
     .tab-panel.active { display: block; }
 
@@ -102,10 +196,9 @@
     .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
     .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
     .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-    @media (max-width: 640px) {
-      .grid-2, .grid-3 { grid-template-columns: 1fr; }
-      .grid-4 { grid-template-columns: repeat(2, 1fr); }
-    }
+    body.mode-mobile .grid-2,
+    body.mode-mobile .grid-3 { grid-template-columns: 1fr; }
+    body.mode-mobile .grid-4 { grid-template-columns: repeat(2, 1fr); }
 
     label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 3px; font-weight: 600; }
     input, select {
@@ -251,6 +344,7 @@
     .line-row:last-child { border-bottom: none; }
     .checked-text { text-decoration: line-through; color: var(--muted); }
 
+    /* モーダル＆管理画面 */
     .modal-backdrop {
       display: none;
       position: fixed;
@@ -265,15 +359,58 @@
     .modal {
       background: #fff;
       border-radius: 12px;
-      max-width: 480px;
+      max-width: 680px;
       width: 100%;
       padding: 18px;
       max-height: 90vh;
       overflow-y: auto;
     }
+    .admin-tabs {
+      display: flex;
+      gap: 4px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .admin-tabs button {
+      border: none;
+      background: none;
+      padding: 8px 10px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--muted);
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+    }
+    .admin-tabs button.active {
+      color: var(--primary);
+      border-bottom-color: var(--primary);
+    }
+    .admin-pane { display: none; }
+    .admin-pane.active { display: block; }
+    .tag-list { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    .tag-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #f3f4f6;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-size: 0.8rem;
+    }
+    .tag-chip button {
+      border: none;
+      background: none;
+      color: var(--danger);
+      font-weight: 800;
+      cursor: pointer;
+      padding: 0;
+    }
+
     .toast {
       position: fixed;
-      bottom: 20px;
+      bottom: 72px;
       left: 50%;
       transform: translateX(-50%);
       background: #111827;
@@ -289,259 +426,410 @@
     .toast.show { opacity: 1; }
   </style>
 </head>
-<body>
+<body class="mode-mobile">
   <header>
     <h1>
       <span id="sync-dot" class="sync-dot" title="リアルタイム同期状態"></span>
       レシート＆賞味期限
     </h1>
     <div class="header-actions">
-      <button class="btn btn-header btn-sm" onclick="openDataModal()">管理</button>
+      <button class="btn btn-header btn-sm" id="ui-mode-btn" onclick="cycleUiMode()">表示: 自動</button>
+      <button class="btn btn-header btn-sm" onclick="addSampleData()">＋サンプル</button>
+      <button class="btn btn-header btn-sm" onclick="openAdminModal()">管理</button>
+      <button class="btn btn-header btn-sm" id="header-logout-btn" style="display:none;" onclick="logoutPin()">ログアウト</button>
     </div>
   </header>
 
-  <nav class="tabs">
-    <button class="active" data-tab="entry" onclick="switchTab('entry')">入力</button>
-    <button data-tab="history" onclick="switchTab('history')">履歴</button>
-    <button data-tab="expiry" onclick="switchTab('expiry')">期限</button>
-    <button data-tab="shopping" onclick="switchTab('shopping')">買物</button>
-    <button data-tab="stats" onclick="switchTab('stats')">統計</button>
-  </nav>
+  <div class="app-shell">
+    <!-- PCは左サイドバー / スマホは下部固定タブバー -->
+    <nav class="nav-bar">
+      <button class="active" data-tab="entry" onclick="switchTab('entry')"><span class="nav-ico">📝</span><span>レシート入力</span></button>
+      <button data-tab="history" onclick="switchTab('history')"><span class="nav-ico">🧾</span><span>履歴・内訳</span></button>
+      <button data-tab="expiry" onclick="switchTab('expiry')"><span class="nav-ico">⏳</span><span>賞味期限</span></button>
+      <button data-tab="shopping" onclick="switchTab('shopping')"><span class="nav-ico">🛒</span><span>買い物リスト</span></button>
+      <button data-tab="stats" onclick="switchTab('stats')"><span class="nav-ico">📊</span><span>統計・ロス</span></button>
 
-  <main>
-    <!-- 1. レシート入力 -->
-    <section id="tab-entry" class="tab-panel active">
-      <div class="card">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-          <h2 id="form-title" style="margin:0;">レシートを登録</h2>
-          <button id="cancel-edit-btn" class="btn btn-outline btn-sm" style="display:none;" onclick="resetForm()">編集キャンセル</button>
-        </div>
+      <div class="sidebar-quick">
+        <button onclick="addSampleData()" style="font-size:0.82rem; color:var(--text);">＋ サンプルデータ追加</button>
+        <button id="sidebar-logout-btn" onclick="logoutPin()" style="display:none; font-size:0.82rem; color:var(--danger);">ログアウト</button>
+      </div>
+    </nav>
 
-        <div class="grid-3" style="margin-bottom:10px;">
-          <div>
-            <label for="f-date">購入日</label>
-            <input type="date" id="f-date" />
-          </div>
-          <div>
-            <label for="f-store">店舗名</label>
-            <input type="text" id="f-store" list="store-list" placeholder="例: ゲンキー、スーパー〇〇" />
-            <datalist id="store-list"></datalist>
-          </div>
-          <div>
-            <label for="f-payment">支払方法</label>
-            <select id="f-payment"></select>
-          </div>
-        </div>
+    <main>
+      <!-- 1. レシート入力 -->
+      <section id="tab-entry" class="tab-panel active">
+        <div class="pc-entry-grid">
+          <!-- 左ペイン（PCでは固定表示）：基本情報・写真OCR・割引・税・合計 -->
+          <div class="pc-sticky-col">
+            <div class="card">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                <h2 id="form-title" style="margin:0;">レシートを登録</h2>
+                <button id="cancel-edit-btn" class="btn btn-outline btn-sm" style="display:none;" onclick="resetForm()">編集キャンセル</button>
+              </div>
 
-        <div style="margin-bottom:12px;">
-          <label for="f-image">レシート写真（カメラ撮影・OCR読み取り対応）</label>
-          <input type="file" id="f-image" accept="image/*" capture="environment" onchange="uploadReceiptImage(event)" />
-          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px;">
-            <label style="display:inline-flex; align-items:center; gap:5px; margin:0; font-weight:500; cursor:pointer;">
-              <input type="checkbox" id="ocr-auto-run" checked style="width:auto;" />
-              写真添付と同時に自動読み取り
-            </label>
-            <select id="ocr-engine" style="width:auto; padding:4px 8px; font-size:0.8rem;">
-              <option value="transformers">OCR: ローカルAI (Qwen2.5-VL)</option>
-              <option value="tesseract">OCR: 高速テキスト認識 (Tesseract)</option>
-            </select>
-          </div>
-          <div id="f-image-preview" style="display:none; margin-top:8px;">
-            <img id="f-image-img" class="receipt-thumb" onclick="openImageModal(this.src)" />
-            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;">
-              <button type="button" id="ocr-run-btn" class="btn btn-primary btn-sm" onclick="runReceiptOCR()">画像から自動読み取り</button>
-              <button type="button" class="btn btn-outline btn-sm" onclick="clearFormImage()">写真を外す</button>
+              <div class="grid-3" style="margin-bottom:10px;">
+                <div>
+                  <label for="f-date">購入日</label>
+                  <input type="date" id="f-date" />
+                </div>
+                <div>
+                  <label for="f-store">店舗名</label>
+                  <input type="text" id="f-store" list="store-list" placeholder="例: ゲンキー" />
+                  <datalist id="store-list"></datalist>
+                </div>
+                <div>
+                  <label for="f-payment">支払方法</label>
+                  <select id="f-payment"></select>
+                </div>
+              </div>
+
+              <div style="margin-bottom:12px;">
+                <label for="f-image">レシート写真（カメラ撮影・OCR読み取り）</label>
+                <input type="file" id="f-image" accept="image/*" capture="environment" onchange="uploadReceiptImage(event)" />
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px;">
+                  <label style="display:inline-flex; align-items:center; gap:5px; margin:0; font-weight:500; cursor:pointer;">
+                    <input type="checkbox" id="ocr-auto-run" checked style="width:auto;" />
+                    添付時に自動読み取り
+                  </label>
+                  <select id="ocr-engine" style="width:auto; padding:4px 8px; font-size:0.8rem;">
+                    <option value="transformers">OCR: ローカルAI (Qwen2.5-VL)</option>
+                    <option value="tesseract">OCR: 高速テキスト (Tesseract)</option>
+                  </select>
+                </div>
+                <div id="f-image-preview" style="display:none; margin-top:8px;">
+                  <img id="f-image-img" class="receipt-thumb" onclick="openImageModal(this.src)" />
+                  <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;">
+                    <button type="button" id="ocr-run-btn" class="btn btn-primary btn-sm" onclick="runReceiptOCR()">画像から自動読み取り</button>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="clearFormImage()">写真を外す</button>
+                  </div>
+                </div>
+                <div id="ocr-status" style="display:none; margin-top:6px; font-size:0.82rem; color:var(--primary); font-weight:600;"></div>
+                <details id="ocr-raw-box" style="display:none; margin-top:6px; font-size:0.78rem; color:var(--muted);">
+                  <summary style="cursor:pointer;">読み取り生テキストを確認</summary>
+                  <pre id="ocr-raw-text" style="white-space:pre-wrap; background:#f3f4f6; padding:8px; border-radius:6px; max-height:160px; overflow:auto;"></pre>
+                </details>
+              </div>
+
+              <!-- 全体割引設定 -->
+              <div class="sub-panel">
+                <div class="sub-panel-title"><span>レシート全体の割引・クーポン</span></div>
+                <div class="grid-2">
+                  <div>
+                    <label for="f-overall-discount">全体割引額（円）</label>
+                    <input type="number" id="f-overall-discount" min="0" value="0" placeholder="0" oninput="updateFormTotal()" />
+                  </div>
+                  <div>
+                    <label for="f-overall-discount-reason">割引理由</label>
+                    <input type="text" id="f-overall-discount-reason" placeholder="例: クーポン、5%OFF" />
+                  </div>
+                </div>
+              </div>
+
+              <!-- 消費税内訳 -->
+              <div class="sub-panel">
+                <div class="sub-panel-title">
+                  <span>消費税内訳（8%・10%）</span>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <select id="f-tax-type" style="width:auto; padding:4px 8px; font-size:0.8rem;" onchange="autoCalcTaxBreakdown()">
+                      <option value="内税">内税</option>
+                      <option value="外税">外税</option>
+                    </select>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="autoCalcTaxBreakdown()">自動計算</button>
+                  </div>
+                </div>
+                <div class="grid-2" style="margin-bottom:6px;">
+                  <div>
+                    <label for="f-tax8-base">8%対象額（円）</label>
+                    <input type="number" id="f-tax8-base" min="0" placeholder="0" />
+                  </div>
+                  <div>
+                    <label for="f-tax8-amount">8%税額（円）</label>
+                    <input type="number" id="f-tax8-amount" min="0" placeholder="0" />
+                  </div>
+                </div>
+                <div class="grid-2">
+                  <div>
+                    <label for="f-tax10-base">10%対象額（円）</label>
+                    <input type="number" id="f-tax10-base" min="0" placeholder="0" />
+                  </div>
+                  <div>
+                    <label for="f-tax10-amount">10%税額（円）</label>
+                    <input type="number" id="f-tax10-amount" min="0" placeholder="0" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="total-box">
+                <div>
+                  <div style="font-size:0.78rem; color:var(--muted);">自動計算合計</div>
+                  <div class="total-amount" id="calc-total">¥0</div>
+                </div>
+                <div style="min-width:150px;">
+                  <label for="f-manual-total">合計手動調整</label>
+                  <input type="number" id="f-manual-total" placeholder="端数ズレ時" />
+                </div>
+              </div>
+
+              <div style="margin-bottom:12px;">
+                <label for="f-memo">メモ（任意）</label>
+                <input type="text" id="f-memo" placeholder="特売日、買い物メモなど" />
+              </div>
+
+              <button class="btn btn-primary" style="width:100%; padding:11px;" onclick="saveReceipt()">この内容で保存する</button>
             </div>
           </div>
-          <div id="ocr-status" style="display:none; margin-top:6px; font-size:0.82rem; color:var(--primary); font-weight:600;"></div>
-          <details id="ocr-raw-box" style="display:none; margin-top:6px; font-size:0.78rem; color:var(--muted);">
-            <summary style="cursor:pointer;">読み取り生テキストを確認</summary>
-            <pre id="ocr-raw-text" style="white-space:pre-wrap; background:#f3f4f6; padding:8px; border-radius:6px; max-height:180px; overflow:auto;"></pre>
-          </details>
+
+          <!-- 右ペイン（PCでは商品リスト専用領域） -->
+          <div>
+            <div class="card">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                <h2 style="margin:0;">購入商品リスト</h2>
+                <button type="button" class="btn btn-primary btn-sm" onclick="addItemRow()">＋ 商品を追加</button>
+              </div>
+              <datalist id="item-list"></datalist>
+              <div id="items-container"></div>
+              <button type="button" class="btn btn-outline" style="width:100%;" onclick="addItemRow()">＋ 商品を追加</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. レシート履歴 -->
+      <section id="tab-history" class="tab-panel">
+        <div class="card">
+          <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:10px;">
+            <button class="btn btn-outline btn-sm" onclick="changeMonth(-1)">◀ 前月</button>
+            <strong id="history-month-label" style="min-width:90px; text-align:center;"></strong>
+            <button class="btn btn-outline btn-sm" onclick="changeMonth(1)">次月 ▶</button>
+            <button class="btn btn-outline btn-sm" onclick="toggleAllPeriod()" id="all-period-btn">全期間</button>
+          </div>
+          <div class="grid-3">
+            <input type="text" id="h-search" placeholder="店舗名・商品名・割引理由で検索..." oninput="renderHistory()" />
+            <select id="h-category" onchange="renderHistory()"></select>
+            <select id="h-payment" onchange="renderHistory()"></select>
+          </div>
         </div>
 
-        <datalist id="item-list"></datalist>
-        <div id="items-container"></div>
+        <div class="summary-grid" id="history-summary"></div>
+        <div class="card" id="history-category-bars"></div>
+        <div class="history-cards-grid" id="history-list"></div>
+      </section>
 
-        <button class="btn btn-outline" style="width:100%; margin-bottom:12px;" onclick="addItemRow()">＋ 商品を追加</button>
-
-        <!-- 全体割引設定 -->
-        <div class="sub-panel">
-          <div class="sub-panel-title">
-            <span>レシート全体の割引・クーポン・ポイント利用</span>
-          </div>
+      <!-- 3. 賞味期限管理 -->
+      <section id="tab-expiry" class="tab-panel">
+        <div class="card">
           <div class="grid-2">
             <div>
-              <label for="f-overall-discount">全体割引額（円）</label>
-              <input type="number" id="f-overall-discount" min="0" value="0" placeholder="0" oninput="updateFormTotal()" />
+              <label>保管場所</label>
+              <select id="e-storage" onchange="renderExpiry()"></select>
             </div>
             <div>
-              <label for="f-overall-discount-reason">割引理由（レシート記載内容など）</label>
-              <input type="text" id="f-overall-discount-reason" placeholder="例: アプリクーポン、5%OFFデー、ポイント利用" />
-            </div>
-          </div>
-        </div>
-
-        <!-- 消費税（8%・10%対象額・税額・内税/外税） -->
-        <div class="sub-panel">
-          <div class="sub-panel-title">
-            <span>消費税内訳（8%・10% 対象額・税額）</span>
-            <div style="display:flex; gap:6px; align-items:center;">
-              <select id="f-tax-type" style="width:auto; padding:4px 8px; font-size:0.8rem;" onchange="autoCalcTaxBreakdown()">
-                <option value="内税">内税（税込表記）</option>
-                <option value="外税">外税（税抜表記）</option>
+              <label>表示ステータス</label>
+              <select id="e-status" onchange="renderExpiry()">
+                <option value="active">未消費のみ</option>
+                <option value="all">すべて表示</option>
+                <option value="consumed">消費済み</option>
+                <option value="wasted">廃棄済み</option>
               </select>
-              <button type="button" class="btn btn-outline btn-sm" onclick="autoCalcTaxBreakdown()">明細から自動計算</button>
             </div>
           </div>
-          <div class="grid-4">
-            <div>
-              <label for="f-tax8-base">8%対象額（円）</label>
-              <input type="number" id="f-tax8-base" min="0" placeholder="自動/手入力" />
-            </div>
-            <div>
-              <label for="f-tax8-amount">8%税額（円）</label>
-              <input type="number" id="f-tax8-amount" min="0" placeholder="自動/手入力" />
-            </div>
-            <div>
-              <label for="f-tax10-base">10%対象額（円）</label>
-              <input type="number" id="f-tax10-base" min="0" placeholder="自動/手入力" />
-            </div>
-            <div>
-              <label for="f-tax10-amount">10%税額（円）</label>
-              <input type="number" id="f-tax10-amount" min="0" placeholder="自動/手入力" />
+        </div>
+        <div class="card" id="expiry-list"></div>
+      </section>
+
+      <!-- 4. 買い物リスト -->
+      <section id="tab-shopping" class="tab-panel">
+        <div class="card">
+          <h2>買い物リストに追加</h2>
+          <div class="grid-3" style="margin-bottom:8px;">
+            <input type="text" id="s-name" list="item-list" placeholder="商品名（例: 卵 10個）" />
+            <select id="s-cat"></select>
+            <div style="display:flex; gap:6px;">
+              <input type="number" id="s-qty" min="1" value="1" style="width:72px;" />
+              <button class="btn btn-primary" style="flex:1;" onclick="addShoppingItem()">追加</button>
             </div>
           </div>
         </div>
 
-        <div class="total-box">
-          <div>
-            <div style="font-size:0.78rem; color:var(--muted);">自動計算合計（全体割引反映後）</div>
-            <div class="total-amount" id="calc-total">¥0</div>
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
+            <h2 style="margin:0;">共有リスト</h2>
+            <div style="display:flex; gap:6px;">
+              <button class="btn btn-primary btn-sm" onclick="transferCheckedToReceipt()">チェック済みをレシート入力へ</button>
+              <button class="btn btn-outline btn-sm" onclick="clearCheckedShopping()">チェック済み削除</button>
+            </div>
           </div>
-          <div style="min-width:170px;">
-            <label for="f-manual-total">合計金額の手動調整（任意）</label>
-            <input type="number" id="f-manual-total" placeholder="端数ズレ時のみ" />
-          </div>
+          <div id="shopping-list"></div>
         </div>
+      </section>
 
-        <div style="margin-bottom:12px;">
-          <label for="f-memo">メモ（任意）</label>
-          <input type="text" id="f-memo" placeholder="特売日、買い物メモなど" />
-        </div>
-
-        <button class="btn btn-primary" style="width:100%; padding:11px;" onclick="saveReceipt()">この内容で保存する</button>
-      </div>
-    </section>
-
-    <!-- 2. レシート履歴 -->
-    <section id="tab-history" class="tab-panel">
-      <div class="card">
-        <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:10px;">
-          <button class="btn btn-outline btn-sm" onclick="changeMonth(-1)">◀ 前月</button>
-          <strong id="history-month-label" style="min-width:90px; text-align:center;"></strong>
-          <button class="btn btn-outline btn-sm" onclick="changeMonth(1)">次月 ▶</button>
-          <button class="btn btn-outline btn-sm" onclick="toggleAllPeriod()" id="all-period-btn">全期間</button>
-        </div>
-        <div class="grid-3">
-          <input type="text" id="h-search" placeholder="店舗名・商品名・割引理由で検索..." oninput="renderHistory()" />
-          <select id="h-category" onchange="renderHistory()"></select>
-          <select id="h-payment" onchange="renderHistory()"></select>
-        </div>
-      </div>
-
-      <div class="summary-grid" id="history-summary"></div>
-      <div class="card" id="history-category-bars"></div>
-      <div id="history-list"></div>
-    </section>
-
-    <!-- 3. 賞味期限管理 -->
-    <section id="tab-expiry" class="tab-panel">
-      <div class="card">
+      <!-- 5. 統計・ロス -->
+      <section id="tab-stats" class="tab-panel">
+        <div class="summary-grid" id="stats-summary"></div>
         <div class="grid-2">
-          <div>
-            <label>保管場所</label>
-            <select id="e-storage" onchange="renderExpiry()">
-              <option value="">すべて</option>
-              <option value="冷蔵">冷蔵</option>
-              <option value="冷凍">冷凍</option>
-              <option value="常温">常温</option>
-            </select>
-          </div>
-          <div>
-            <label>表示ステータス</label>
-            <select id="e-status" onchange="renderExpiry()">
-              <option value="active">未消費のみ</option>
-              <option value="all">すべて表示</option>
-              <option value="consumed">消費済み</option>
-              <option value="wasted">廃棄済み</option>
-            </select>
-          </div>
+          <div class="card" id="stats-payment"></div>
+          <div class="card" id="stats-category"></div>
         </div>
-      </div>
-      <div class="card" id="expiry-list"></div>
-    </section>
+        <div class="card" id="stats-wasted-list"></div>
+      </section>
+    </main>
+  </div>
 
-    <!-- 4. 買い物リスト -->
-    <section id="tab-shopping" class="tab-panel">
-      <div class="card">
-        <h2>買い物リストに追加</h2>
-        <div class="grid-3" style="margin-bottom:8px;">
-          <input type="text" id="s-name" list="item-list" placeholder="商品名（例: 卵 10個）" />
-          <select id="s-cat"></select>
-          <div style="display:flex; gap:6px;">
-            <input type="number" id="s-qty" min="1" value="1" style="width:72px;" />
-            <button class="btn btn-primary" style="flex:1;" onclick="addShoppingItem()">追加</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
-          <h2 style="margin:0;">共有リスト</h2>
-          <div style="display:flex; gap:6px;">
-            <button class="btn btn-primary btn-sm" onclick="transferCheckedToReceipt()">チェック済みをレシート入力へ</button>
-            <button class="btn btn-outline btn-sm" onclick="clearCheckedShopping()">チェック済み削除</button>
-          </div>
-        </div>
-        <div id="shopping-list"></div>
-      </div>
-    </section>
-
-    <!-- 5. 統計・ロス -->
-    <section id="tab-stats" class="tab-panel">
-      <div class="summary-grid" id="stats-summary"></div>
-      <div class="card" id="stats-payment"></div>
-      <div class="card" id="stats-category"></div>
-      <div class="card" id="stats-wasted-list"></div>
-    </section>
-  </main>
-
-  <!-- データ・サーバー管理モーダル -->
-  <div id="data-modal" class="modal-backdrop" onclick="if(event.target===this) closeDataModal()">
+  <!-- 管理画面モーダル -->
+  <div id="admin-modal" class="modal-backdrop" onclick="if(event.target===this) closeAdminModal()">
     <div class="modal">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-        <h2 style="margin:0;">データ・サーバー管理</h2>
-        <button class="btn btn-outline btn-sm" onclick="closeDataModal()">閉じる</button>
+        <h2 style="margin:0;">メニュー・管理画面</h2>
+        <button class="btn btn-outline btn-sm" onclick="closeAdminModal()">閉じる</button>
       </div>
-      <div style="display:grid; gap:9px;">
-        <button class="btn btn-outline" onclick="exportCSV()">CSV出力（Excel対応）</button>
-        <button class="btn btn-outline" onclick="exportJSON()">JSONバックアップを保存</button>
-        <button class="btn btn-outline" onclick="runServerBackup()">SQLite即時バックアップ実行</button>
-        <button id="webhook-test-btn" class="btn btn-outline" onclick="testDiscordNotify()">Discord期限通知テスト送信</button>
-        <div style="border-top:1px solid var(--border); padding-top:10px;">
-          <label>JSONバックアップから復元</label>
-          <select id="import-mode" style="margin-bottom:6px;">
-            <option value="merge">既存データとマージ（統合）</option>
-            <option value="overwrite">既存データを上書き</option>
-          </select>
-          <input type="file" id="import-file" accept=".json" onchange="importJSON(event)" />
+
+      <!-- 誰でも操作可能なエリア（サンプル追加・ログアウト） -->
+      <div class="sub-panel" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+        <span style="font-size:0.82rem; font-weight:700;">クイック操作（認証不要）</span>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-outline btn-sm" onclick="addSampleData()">サンプル追加</button>
+          <button class="btn btn-danger btn-sm" onclick="logoutPin()">ログアウト</button>
         </div>
-        <div style="border-top:1px solid var(--border); padding-top:10px; display:flex; gap:8px;">
-          <button class="btn btn-outline" style="flex:1;" onclick="addSampleData()">サンプル追加</button>
-          <button class="btn btn-danger" style="flex:1;" onclick="resetAllData()">全データ削除</button>
+      </div>
+
+      <!-- 管理パスワード未認証時のロック画面 -->
+      <div id="admin-lock-box" style="text-align:center; padding:18px 10px;">
+        <p style="font-size:0.88rem; color:var(--muted); margin-top:0;">詳細設定・バックアップ・データ管理を開くには管理パスワードを入力してください。</p>
+        <div style="display:flex; gap:8px; max-width:340px; margin:0 auto;">
+          <input type="password" id="admin-pw-input" placeholder="管理パスワード" onkeydown="if(event.key==='Enter') submitAdminPassword()" />
+          <button class="btn btn-primary" style="white-space:nowrap;" onclick="submitAdminPassword()">解除</button>
         </div>
-        <button id="logout-btn" class="btn btn-outline" style="display:none;" onclick="logoutPin()">ロック（ログアウト）</button>
+      </div>
+
+      <!-- 管理パスワード認証後に表示される詳細設定エリア -->
+      <div id="admin-panel-body" style="display:none;">
+        <div class="admin-tabs">
+          <button class="active" data-atab="general" onclick="switchAdminTab('general')">基本・マスタ</button>
+          <button data-atab="ocr" onclick="switchAdminTab('ocr')">OCR設定</button>
+          <button data-atab="notify" onclick="switchAdminTab('notify')">通知・バックアップ</button>
+          <button data-atab="data" onclick="switchAdminTab('data')">データ・セキュリティ</button>
+        </div>
+
+        <!-- タブ1: 基本・マスタ設定 -->
+        <div id="apane-general" class="admin-pane active">
+          <div class="grid-3" style="margin-bottom:12px;">
+            <div>
+              <label>初期支払方法</label>
+              <select id="adm-def-payment"></select>
+            </div>
+            <div>
+              <label>初期税区分</label>
+              <select id="adm-def-tax">
+                <option value="内税">内税</option>
+                <option value="外税">外税</option>
+              </select>
+            </div>
+            <div>
+              <label>期限アラート日数（日前）</label>
+              <input type="number" id="adm-warn-days" min="0" max="30" />
+            </div>
+          </div>
+
+          <div style="margin-bottom:10px;">
+            <label>商品カテゴリ一覧</label>
+            <div id="adm-cat-tags" class="tag-list"></div>
+            <div style="display:flex; gap:6px;">
+              <input type="text" id="adm-new-cat" placeholder="新しいカテゴリ名" />
+              <button class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('categories', 'adm-new-cat')">追加</button>
+            </div>
+          </div>
+
+          <div style="margin-bottom:12px;">
+            <label>支払方法一覧</label>
+            <div id="adm-pay-tags" class="tag-list"></div>
+            <div style="display:flex; gap:6px;">
+              <input type="text" id="adm-new-pay" placeholder="新しい支払方法" />
+              <button class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('paymentMethods', 'adm-new-pay')">追加</button>
+            </div>
+          </div>
+
+          <button class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">基本・マスタ設定を保存</button>
+        </div>
+
+        <!-- タブ2: OCR設定 -->
+        <div id="apane-ocr" class="admin-pane">
+          <div style="margin-bottom:10px;">
+            <label>既定のOCRエンジン</label>
+            <select id="adm-ocr-engine">
+              <option value="transformers">ローカルAI (Qwen2.5-VL・高精度構造化)</option>
+              <option value="tesseract">高速テキスト認識 (Tesseract・軽量)</option>
+            </select>
+          </div>
+          <div style="margin-bottom:10px;">
+            <label>OCR解析時の最大画像サイズ（長辺px）</label>
+            <select id="adm-ocr-maxside">
+              <option value="960">960px（高速・省メモリ）</option>
+              <option value="1260">1260px（標準バランス）</option>
+              <option value="1680">1680px（高精細・小さい文字向け）</option>
+            </select>
+          </div>
+          <div style="margin-bottom:12px;">
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--text);">
+              <input type="checkbox" id="adm-ocr-autorun" style="width:auto;" />
+              レシート写真添付時に自動でOCR読み取りを開始する
+            </label>
+          </div>
+          <button class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">OCR設定を保存</button>
+        </div>
+
+        <!-- タブ3: 通知・バックアップ -->
+        <div id="apane-notify" class="admin-pane">
+          <div style="margin-bottom:10px;">
+            <label>Discord Webhook URL（賞味期限アラート送信先）</label>
+            <input type="text" id="adm-webhook" placeholder="https://discord.com/api/webhooks/..." />
+          </div>
+          <div class="grid-2" style="margin-bottom:10px;">
+            <div>
+              <label>通知対象（期限の何日前から）</label>
+              <input type="number" id="adm-notify-days" min="0" max="30" />
+            </div>
+            <div style="display:flex; align-items:flex-end;">
+              <button class="btn btn-outline" style="width:100%;" onclick="testDiscordNotify()">テスト通知を送信</button>
+            </div>
+          </div>
+          <button class="btn btn-primary" style="width:100%; margin-bottom:14px;" onclick="saveAdminSettings()">通知設定を保存</button>
+
+          <div style="border-top:1px solid var(--border); padding-top:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+              <strong>SQLite データベースバックアップ</strong>
+              <button class="btn btn-outline btn-sm" onclick="runServerBackup()">今すぐバックアップ作成</button>
+            </div>
+            <div id="adm-backup-list" style="max-height:160px; overflow-y:auto; font-size:0.82rem;"></div>
+          </div>
+        </div>
+
+        <!-- タブ4: データ・セキュリティ -->
+        <div id="apane-data" class="admin-pane">
+          <div style="margin-bottom:12px;">
+            <label>管理画面パスワードの変更</label>
+            <div style="display:flex; gap:6px;">
+              <input type="password" id="adm-new-pw" placeholder="新しい管理パスワードを入力" />
+              <button class="btn btn-primary btn-sm" style="white-space:nowrap;" onclick="changeAdminPassword()">変更</button>
+            </div>
+          </div>
+
+          <div style="display:grid; gap:8px; border-top:1px solid var(--border); padding-top:10px;">
+            <button class="btn btn-outline" onclick="exportCSV()">CSV出力（Excel対応）</button>
+            <button class="btn btn-outline" onclick="exportJSON()">JSONバックアップをダウンロード</button>
+            <div>
+              <label>JSONバックアップから復元</label>
+              <select id="import-mode" style="margin-bottom:6px;">
+                <option value="merge">既存データとマージ（統合）</option>
+                <option value="overwrite">既存データを上書き</option>
+              </select>
+              <input type="file" id="import-file" accept=".json" onchange="importJSON(event)" />
+            </div>
+            <div style="display:flex; gap:8px; margin-top:6px;">
+              <button class="btn btn-outline" style="flex:1;" onclick="lockAdminPanel()">管理画面をロック</button>
+              <button class="btn btn-danger" style="flex:1;" onclick="resetAllData()">全データ削除</button>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -551,7 +839,7 @@
     <img id="image-modal-img" style="max-width:95vw; max-height:90vh; border-radius:8px; box-shadow:0 8px 30px rgba(0,0,0,0.4);" />
   </div>
 
-  <!-- PIN 認証モーダル -->
+  <!-- 一般PIN認証モーダル -->
   <div id="pin-modal" class="modal-backdrop">
     <div class="modal" style="max-width:340px; text-align:center;">
       <h2 style="margin-top:0;">PINコードを入力</h2>
@@ -563,9 +851,20 @@
   <div id="toast" class="toast"></div>
 
   <script>
-    const CATEGORIES = ['生鮮・精肉・鮮魚', '野菜・果物', '乳製品・卵', '加工食品・冷凍', '飲料・酒', 'パン・穀物', 'お菓子・デザート', '調味料', '日用品', 'その他'];
-    const STORAGES = ['冷蔵', '冷凍', '常温'];
-    const PAYMENT_METHODS = ['現金', 'クレジットカード', 'PayPay・QR決済', '電子マネー・交通系IC', 'デビットカード', 'ポイント・商品券', 'その他'];
+    let appSettings = {
+      categories: ['生鮮・精肉・鮮魚', '野菜・果物', '乳製品・卵', '加工食品・冷凍', '飲料・酒', 'パン・穀物', 'お菓子・デザート', '調味料', '日用品', 'その他'],
+      paymentMethods: ['現金', 'クレジットカード', 'PayPay・QR決済', '電子マネー・交通系IC', 'デビットカード', 'ポイント・商品券', 'その他'],
+      storages: ['冷蔵', '冷凍', '常温'],
+      defaultPayment: '現金',
+      defaultTaxType: '内税',
+      expiryWarnDays: 3,
+      ocrEngine: 'transformers',
+      ocrMaxSide: 1260,
+      ocrAutoRun: true
+    };
+    let adminDraft = null;
+    let isAdminUnlocked = false;
+    let pinRequired = false;
 
     let receipts = [];
     let shoppingList = [];
@@ -575,6 +874,31 @@
     let showAllPeriod = false;
     let eventSource = null;
 
+    // --- PC / スマホ UIモード切替 ---
+    let uiModePref = localStorage.getItem('rm_ui_mode') || 'auto'; // 'auto' | 'pc' | 'mobile'
+
+    function applyUiMode() {
+      const btn = document.getElementById('ui-mode-btn');
+      let effective = uiModePref;
+      if (effective === 'auto') {
+        effective = window.innerWidth >= 900 ? 'pc' : 'mobile';
+        btn.textContent = `表示: 自動(${effective === 'pc' ? 'PC' : 'スマホ'})`;
+      } else {
+        btn.textContent = `表示: ${effective === 'pc' ? 'PC' : 'スマホ'}`;
+      }
+      document.body.classList.toggle('mode-pc', effective === 'pc');
+      document.body.classList.toggle('mode-mobile', effective !== 'pc');
+    }
+
+    function cycleUiMode() {
+      const order = ['auto', 'pc', 'mobile'];
+      uiModePref = order[(order.indexOf(uiModePref) + 1) % order.length];
+      localStorage.setItem('rm_ui_mode', uiModePref);
+      applyUiMode();
+    }
+    window.addEventListener('resize', () => { if (uiModePref === 'auto') applyUiMode(); });
+
+    // --- ユーティリティ ---
     function todayStr() {
       const d = new Date();
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -618,28 +942,55 @@
       return Math.max(0, itemsSum - overallDisc);
     }
 
-    // --- 認証・SSE・初期化 ---
+    // --- 初期化・認証・SSE ---
     async function initApp() {
+      applyUiMode();
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('/sw.js').catch(() => {});
       }
-      document.getElementById('s-cat').innerHTML = CATEGORIES.map((c) => `<option value="${c}">${c}</option>`).join('');
-      document.getElementById('f-payment').innerHTML = PAYMENT_METHODS.map((p) => `<option value="${p}">${p}</option>`).join('');
-      document.getElementById('h-payment').innerHTML =
-        '<option value="">すべての支払方法</option>' + PAYMENT_METHODS.map((p) => `<option value="${p}">${p}</option>`).join('');
 
       const res = await fetch('/api/auth/status');
       const status = await res.json();
-      document.getElementById('logout-btn').style.display = status.pinRequired ? 'block' : 'none';
-      document.getElementById('webhook-test-btn').style.display = status.webhookConfigured ? 'block' : 'none';
+      pinRequired = status.pinRequired;
+      isAdminUnlocked = status.isAdmin;
+
+      document.getElementById('header-logout-btn').style.display = pinRequired ? 'inline-block' : 'none';
+      document.getElementById('sidebar-logout-btn').style.display = pinRequired ? 'block' : 'none';
 
       if (status.pinRequired && !status.authenticated) {
         document.getElementById('pin-modal').classList.add('open');
         return;
       }
       document.getElementById('pin-modal').classList.remove('open');
+
+      await loadSettings();
+      resetForm();
       await loadAllData();
       connectSSE();
+    }
+
+    async function loadSettings() {
+      const res = await fetch('/api/settings');
+      if (res.ok) {
+        appSettings = await res.json();
+      }
+      syncSelectOptionsFromSettings();
+    }
+
+    function syncSelectOptionsFromSettings() {
+      const cats = appSettings.categories || [];
+      const pays = appSettings.paymentMethods || [];
+      const stors = appSettings.storages || ['冷蔵', '冷凍', '常温'];
+
+      const curPay = document.getElementById('f-payment').value;
+      document.getElementById('f-payment').innerHTML = pays.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
+      document.getElementById('f-payment').value = pays.includes(curPay) ? curPay : (appSettings.defaultPayment || pays[0]);
+
+      document.getElementById('s-cat').innerHTML = cats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+      document.getElementById('e-storage').innerHTML = '<option value="">すべて</option>' + stors.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
+
+      document.getElementById('ocr-engine').value = appSettings.ocrEngine || 'transformers';
+      document.getElementById('ocr-auto-run').checked = Boolean(appSettings.ocrAutoRun);
     }
 
     async function submitPin() {
@@ -657,8 +1008,13 @@
     async function logoutPin() {
       await fetch('/api/auth/logout', { method: 'POST' });
       if (eventSource) eventSource.close();
-      closeDataModal();
-      await initApp();
+      isAdminUnlocked = false;
+      closeAdminModal();
+      if (pinRequired) {
+        await initApp();
+      } else {
+        showToast('ログアウトしました（管理ロックを解除済みにリセット）');
+      }
     }
 
     function connectSSE() {
@@ -667,10 +1023,11 @@
       const dot = document.getElementById('sync-dot');
       eventSource.onopen = () => dot.classList.add('online');
       eventSource.onerror = () => dot.classList.remove('online');
-      eventSource.onmessage = (e) => {
+      eventSource.onmessage = async (e) => {
         const msg = JSON.parse(e.data);
-        if (msg.type === 'receipts' || msg.type === 'shopping' || msg.type === 'all') {
-          loadAllData();
+        if (msg.type === 'settings') await loadSettings();
+        if (msg.type === 'receipts' || msg.type === 'shopping' || msg.type === 'settings' || msg.type === 'all') {
+          await loadAllData();
         }
       };
     }
@@ -710,13 +1067,18 @@
       document.getElementById('item-list').innerHTML = [...prodMap.keys()].map((n) => `<option value="${esc(n)}">`).join('');
 
       const catSel = document.getElementById('h-category');
-      const cur = catSel.value;
-      catSel.innerHTML = '<option value="">すべてのカテゴリ</option>' + CATEGORIES.map((c) => `<option value="${c}">${c}</option>`).join('');
-      catSel.value = cur;
+      const curCat = catSel.value;
+      catSel.innerHTML = '<option value="">すべてのカテゴリ</option>' + appSettings.categories.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+      catSel.value = curCat;
+
+      const paySel = document.getElementById('h-payment');
+      const curPay = paySel.value;
+      paySel.innerHTML = '<option value="">すべての支払方法</option>' + appSettings.paymentMethods.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
+      paySel.value = curPay;
     }
 
     function switchTab(name) {
-      document.querySelectorAll('nav.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+      document.querySelectorAll('nav.nav-bar button[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
       document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${name}`));
       renderAll();
     }
@@ -782,7 +1144,7 @@
 
         if (data.date) document.getElementById('f-date').value = data.date;
         if (data.store) document.getElementById('f-store').value = data.store;
-        if (data.paymentMethod && PAYMENT_METHODS.includes(data.paymentMethod)) {
+        if (data.paymentMethod && appSettings.paymentMethods.includes(data.paymentMethod)) {
           document.getElementById('f-payment').value = data.paymentMethod;
         }
         document.getElementById('f-overall-discount').value = data.overallDiscount || 0;
@@ -820,7 +1182,6 @@
           });
         }
 
-        // 税内訳がレシートから取得できなかった場合のみ明細から自動補完
         if (data.tax8Base === null && data.tax10Base === null) {
           autoCalcTaxBreakdown(true);
         }
@@ -849,6 +1210,9 @@
       div.className = 'item-row';
       div.dataset.id = data.id || `i_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       div.dataset.status = data.status || 'active';
+
+      const cats = appSettings.categories;
+      const stors = appSettings.storages;
 
       div.innerHTML = `
         <div class="item-row-header">
@@ -891,7 +1255,7 @@
           <div>
             <label>カテゴリ</label>
             <select class="i-cat" onchange="updateFormTotal()">
-              ${CATEGORIES.map((c) => `<option value="${c}" ${(data.category || 'その他') === c ? 'selected' : ''}>${c}</option>`).join('')}
+              ${cats.map((c) => `<option value="${esc(c)}" ${(data.category || cats[cats.length - 1]) === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
             </select>
           </div>
         </div>
@@ -899,7 +1263,7 @@
           <div>
             <label>保管場所</label>
             <select class="i-storage">
-              ${STORAGES.map((s) => `<option value="${s}" ${(data.storage || '冷蔵') === s ? 'selected' : ''}>${s}</option>`).join('')}
+              ${stors.map((s) => `<option value="${esc(s)}" ${(data.storage || stors[0]) === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
             </select>
           </div>
           <div>
@@ -979,14 +1343,12 @@
       document.getElementById('calc-total').textContent = yen(Math.max(0, sum - overallDisc));
     }
 
-    // 明細から 8% / 10% 対象額・税額を自動計算
     function autoCalcTaxBreakdown(silent = false) {
       const items = readItemsFromForm();
       const taxType = document.getElementById('f-tax-type').value;
       const overallDisc = Math.max(0, Number(document.getElementById('f-overall-discount').value) || 0);
 
-      let sum8 = 0;
-      let sum10 = 0;
+      let sum8 = 0, sum10 = 0;
       items.forEach((it) => {
         const sub = calcItemSubtotal(it);
         const is10 = it.taxMode === 'ex10' || (it.taxMode === 'inc' && (it.category === '日用品' || it.category === 'その他'));
@@ -994,7 +1356,6 @@
         else sum8 += sub;
       });
 
-      // 全体割引を金額比で按分
       const totalBeforeDisc = sum8 + sum10;
       if (overallDisc > 0 && totalBeforeDisc > 0) {
         const disc8 = Math.round(overallDisc * (sum8 / totalBeforeDisc));
@@ -1009,7 +1370,6 @@
         document.getElementById('f-tax10-base').value = sum10 > 0 ? sum10 : '';
         document.getElementById('f-tax10-amount').value = sum10 > 0 ? Math.floor(sum10 * 10 / 110) : '';
       } else {
-        // 外税の場合、対象額は税抜合計
         let ex8Base = 0, ex10Base = 0;
         items.forEach((it) => {
           const qty = Math.max(1, Number(it.qty) || 1);
@@ -1026,7 +1386,6 @@
         document.getElementById('f-tax10-base').value = ex10Base > 0 ? ex10Base : '';
         document.getElementById('f-tax10-amount').value = ex10Base > 0 ? Math.floor(ex10Base * 0.10) : '';
       }
-
       if (!silent) showToast('8%・10%の税内訳を自動計算しました');
     }
 
@@ -1036,10 +1395,10 @@
       document.getElementById('cancel-edit-btn').style.display = 'none';
       document.getElementById('f-date').value = todayStr();
       document.getElementById('f-store').value = '';
-      document.getElementById('f-payment').value = '現金';
+      document.getElementById('f-payment').value = appSettings.defaultPayment || appSettings.paymentMethods[0];
       document.getElementById('f-overall-discount').value = 0;
       document.getElementById('f-overall-discount-reason').value = '';
-      document.getElementById('f-tax-type').value = '内税';
+      document.getElementById('f-tax-type').value = appSettings.defaultTaxType || '内税';
       document.getElementById('f-tax8-base').value = '';
       document.getElementById('f-tax8-amount').value = '';
       document.getElementById('f-tax10-base').value = '';
@@ -1070,20 +1429,14 @@
       if (items.length === 0) return showToast('商品名を1つ以上入力してください');
 
       const payload = {
-        date,
-        store,
-        paymentMethod,
-        overallDiscount,
-        overallDiscountReason,
+        date, store, paymentMethod, overallDiscount, overallDiscountReason,
         taxType,
         tax8Base: tax8Base === '' ? '' : Number(tax8Base),
         tax8Amount: tax8Amount === '' ? '' : Number(tax8Amount),
         tax10Base: tax10Base === '' ? '' : Number(tax10Base),
         tax10Amount: tax10Amount === '' ? '' : Number(tax10Amount),
         manualTotal: manualTotalRaw === '' ? '' : Number(manualTotalRaw),
-        memo,
-        imagePath: formImagePath,
-        items
+        memo, imagePath: formImagePath, items
       };
 
       const url = editingId ? `/api/receipts/${editingId}` : '/api/receipts';
@@ -1206,11 +1559,11 @@
 
       const el = document.getElementById('history-list');
       if (list.length === 0) {
-        el.innerHTML = '<div class="card" style="text-align:center; color:var(--muted);">該当するレシートがありません</div>';
+        el.innerHTML = '<div class="card" style="text-align:center; color:var(--muted); grid-column:1/-1;">該当するレシートがありません</div>';
         return;
       }
       el.innerHTML = list.map((r) => `
-        <div class="card">
+        <div class="card" style="margin-bottom:0;">
           <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:8px;">
             <div>
               <strong>${esc(r.store)}</strong>
@@ -1248,7 +1601,7 @@
         </div>`).join('');
     }
 
-    // --- 賞味期限 & 買い物リスト連携 ---
+    // --- 賞味期限 & 買い物リスト ---
     async function setItemStatus(receiptId, itemId, status, alsoAddShopping = false, itemInfo = null) {
       await fetch(`/api/receipts/${receiptId}/items/${itemId}`, {
         method: 'PATCH',
@@ -1268,6 +1621,8 @@
     function renderExpiry() {
       const storageFilter = document.getElementById('e-storage').value;
       const statusFilter = document.getElementById('e-status').value;
+      const warnDays = Number(appSettings.expiryWarnDays) || 3;
+
       const items = [];
       receipts.forEach((r) => (r.items || []).forEach((it) => {
         if (!it.expiryDate) return;
@@ -1290,7 +1645,7 @@
         else if (it.status === 'wasted') badge = '<span class="badge badge-danger">廃棄</span>';
         else if (d < 0) badge = `<span class="badge badge-danger">${Math.abs(d)}日超過</span>`;
         else if (d === 0) badge = '<span class="badge badge-danger">今日まで</span>';
-        else if (d <= 3) badge = `<span class="badge badge-warn">あと${d}日</span>`;
+        else if (d <= warnDays) badge = `<span class="badge badge-warn">あと${d}日</span>`;
         else badge = `<span class="badge badge-ok">あと${d}日</span>`;
 
         const infoJson = esc(JSON.stringify({ name: it.name, category: it.category, storage: it.storage }));
@@ -1310,7 +1665,6 @@
       }).join('');
     }
 
-    // --- 買い物リスト ---
     async function addShoppingItem() {
       const nameEl = document.getElementById('s-name');
       const name = nameEl.value.trim();
@@ -1322,7 +1676,7 @@
         body: JSON.stringify({
           name,
           category: hist?.category || document.getElementById('s-cat').value,
-          storage: hist?.storage || '冷蔵',
+          storage: hist?.storage || appSettings.storages[0] || '冷蔵',
           qty: Number(document.getElementById('s-qty').value) || 1
         })
       });
@@ -1337,11 +1691,7 @@
         body: JSON.stringify({ checked })
       });
     }
-
-    async function deleteShopping(id) {
-      await fetch(`/api/shopping/${id}`, { method: 'DELETE' });
-    }
-
+    async function deleteShopping(id) { await fetch(`/api/shopping/${id}`, { method: 'DELETE' }); }
     async function clearCheckedShopping() {
       await fetch('/api/shopping?onlyChecked=1', { method: 'DELETE' });
       showToast('チェック済み項目を削除しました');
@@ -1356,8 +1706,7 @@
       checked.forEach((s) => {
         const h = prodMap.get(s.name);
         addItemRow({
-          name: s.name,
-          qty: s.qty,
+          name: s.name, qty: s.qty,
           unitPrice: h?.unitPrice ?? '',
           category: h?.category || s.category,
           storage: h?.storage || s.storage,
@@ -1398,7 +1747,6 @@
       target.forEach((r) => {
         const pm = r.paymentMethod || '現金';
         payMap[pm] = (payMap[pm] || 0) + getReceiptTotal(r);
-
         (r.items || []).forEach((it) => {
           const sub = calcItemSubtotal(it);
           catMap[it.category || 'その他'] = (catMap[it.category || 'その他'] || 0) + sub;
@@ -1415,7 +1763,6 @@
         <div class="stat-card"><div class="label">廃棄金額</div><div class="val" style="color:var(--danger)">${yen(wastedAmt)}</div></div>
       `;
 
-      // 支払方法別支出
       const payEntries = Object.entries(payMap).sort((a, b) => b[1] - a[1]);
       const maxPay = payEntries[0]?.[1] || 1;
       document.getElementById('stats-payment').innerHTML =
@@ -1455,9 +1802,141 @@
       renderStats();
     }
 
-    // --- 管理モーダル ---
-    function openDataModal() { document.getElementById('data-modal').classList.add('open'); }
-    function closeDataModal() { document.getElementById('data-modal').classList.remove('open'); }
+    // --- 管理画面・認証・設定 ---
+    async function openAdminModal() {
+      document.getElementById('admin-modal').classList.add('open');
+      if (isAdminUnlocked) {
+        await loadAdminDetails();
+      } else {
+        document.getElementById('admin-lock-box').style.display = 'block';
+        document.getElementById('admin-panel-body').style.display = 'none';
+      }
+    }
+    function closeAdminModal() { document.getElementById('admin-modal').classList.remove('open'); }
+
+    async function submitAdminPassword() {
+      const pw = document.getElementById('admin-pw-input').value;
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: pw })
+      });
+      if (!res.ok) return showToast('管理パスワードが正しくありません');
+      document.getElementById('admin-pw-input').value = '';
+      isAdminUnlocked = true;
+      await loadAdminDetails();
+      showToast('管理画面のロックを解除しました');
+    }
+
+    async function lockAdminPanel() {
+      await fetch('/api/admin/logout', { method: 'POST' });
+      isAdminUnlocked = false;
+      document.getElementById('admin-lock-box').style.display = 'block';
+      document.getElementById('admin-panel-body').style.display = 'none';
+      showToast('管理画面をロックしました');
+    }
+
+    function switchAdminTab(name) {
+      document.querySelectorAll('.admin-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.atab === name));
+      document.querySelectorAll('.admin-pane').forEach((p) => p.classList.toggle('active', p.id === `apane-${name}`));
+    }
+
+    async function loadAdminDetails() {
+      const res = await fetch('/api/admin/settings');
+      if (!res.ok) {
+        isAdminUnlocked = false;
+        document.getElementById('admin-lock-box').style.display = 'block';
+        document.getElementById('admin-panel-body').style.display = 'none';
+        return;
+      }
+      adminDraft = await res.json();
+      document.getElementById('admin-lock-box').style.display = 'none';
+      document.getElementById('admin-panel-body').style.display = 'block';
+      renderAdminForm();
+    }
+
+    function renderAdminForm() {
+      if (!adminDraft) return;
+      document.getElementById('adm-def-payment').innerHTML = adminDraft.paymentMethods
+        .map((p) => `<option value="${esc(p)}" ${adminDraft.defaultPayment === p ? 'selected' : ''}>${esc(p)}</option>`).join('');
+      document.getElementById('adm-def-tax').value = adminDraft.defaultTaxType || '内税';
+      document.getElementById('adm-warn-days').value = adminDraft.expiryWarnDays ?? 3;
+
+      document.getElementById('adm-cat-tags').innerHTML = adminDraft.categories
+        .map((c, idx) => `<span class="tag-chip">${esc(c)} <button onclick="removeMasterTag('categories', ${idx})">×</button></span>`).join('');
+      document.getElementById('adm-pay-tags').innerHTML = adminDraft.paymentMethods
+        .map((p, idx) => `<span class="tag-chip">${esc(p)} <button onclick="removeMasterTag('paymentMethods', ${idx})">×</button></span>`).join('');
+
+      document.getElementById('adm-ocr-engine').value = adminDraft.ocrEngine || 'transformers';
+      document.getElementById('adm-ocr-maxside').value = String(adminDraft.ocrMaxSide || 1260);
+      document.getElementById('adm-ocr-autorun').checked = Boolean(adminDraft.ocrAutoRun);
+
+      document.getElementById('adm-webhook').value = adminDraft.discordWebhook || '';
+      document.getElementById('adm-notify-days').value = adminDraft.notifyDays ?? 3;
+
+      const bEl = document.getElementById('adm-backup-list');
+      const backups = adminDraft.backups || [];
+      bEl.innerHTML = backups.length === 0
+        ? '<p style="color:var(--muted); margin:4px 0;">バックアップファイルはまだありません</p>'
+        : backups.map((b) => `
+            <div class="line-row" style="padding:5px 0;">
+              <span>${esc(b.filename)} (${b.sizeKB} KB)</span>
+              <a class="btn btn-outline btn-sm" href="/api/admin/backups/${encodeURIComponent(b.filename)}">DL</a>
+            </div>`).join('');
+    }
+
+    function addMasterTag(key, inputId) {
+      const val = document.getElementById(inputId).value.trim();
+      if (!val || !adminDraft) return;
+      if (!adminDraft[key].includes(val)) adminDraft[key].push(val);
+      document.getElementById(inputId).value = '';
+      renderAdminForm();
+    }
+
+    function removeMasterTag(key, idx) {
+      if (!adminDraft || adminDraft[key].length <= 1) return showToast('最低1項目は必要です');
+      adminDraft[key].splice(idx, 1);
+      renderAdminForm();
+    }
+
+    async function saveAdminSettings() {
+      if (!adminDraft) return;
+      const payload = {
+        categories: adminDraft.categories,
+        paymentMethods: adminDraft.paymentMethods,
+        defaultPayment: document.getElementById('adm-def-payment').value,
+        defaultTaxType: document.getElementById('adm-def-tax').value,
+        expiryWarnDays: Number(document.getElementById('adm-warn-days').value) || 3,
+        ocrEngine: document.getElementById('adm-ocr-engine').value,
+        ocrMaxSide: Number(document.getElementById('adm-ocr-maxside').value) || 1260,
+        ocrAutoRun: document.getElementById('adm-ocr-autorun').checked,
+        discordWebhook: document.getElementById('adm-webhook').value.trim(),
+        notifyDays: Number(document.getElementById('adm-notify-days').value) || 3
+      };
+
+      const res = await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) return showToast('設定の保存に失敗しました');
+      await loadSettings();
+      await loadAdminDetails();
+      showToast('設定を保存しました');
+    }
+
+    async function changeAdminPassword() {
+      const pw = document.getElementById('adm-new-pw').value.trim();
+      if (pw.length < 4) return showToast('4文字以上のパスワードを入力してください');
+      const res = await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ newAdminPassword: pw })
+      });
+      if (!res.ok) return showToast('パスワード変更に失敗しました');
+      document.getElementById('adm-new-pw').value = '';
+      showToast('管理パスワードを変更しました');
+    }
 
     function downloadBlob(blob, filename) {
       const a = document.createElement('a');
@@ -1498,20 +1977,26 @@
         });
         if (!res.ok) throw new Error();
         showToast('復元しました');
-        closeDataModal();
       } catch { showToast('JSONの読み込みに失敗しました'); }
       finally { event.target.value = ''; }
     }
     async function runServerBackup() {
       const res = await fetch('/api/admin/backup', { method: 'POST' });
       const json = await res.json();
-      showToast(res.ok ? `保存完了: ${json.filename}` : 'バックアップ失敗');
+      if (res.ok) {
+        showToast(`保存完了: ${json.filename}`);
+        await loadAdminDetails();
+      } else {
+        showToast('バックアップ失敗');
+      }
     }
     async function testDiscordNotify() {
       const res = await fetch('/api/admin/notify-test', { method: 'POST' });
       const json = await res.json();
       showToast(res.ok ? 'Discordへテスト送信しました' : (json.error || '送信失敗'));
     }
+
+    // 誰でも押せるサンプル追加
     async function addSampleData() {
       await fetch('/api/receipts', {
         method: 'POST',
@@ -1538,16 +2023,14 @@
         })
       });
       showToast('サンプルを追加しました');
-      closeDataModal();
-    }
-    async function resetAllData() {
-      if (!confirm('サーバー上の全レシートを削除します。よろしいですか？')) return;
-      await fetch('/api/receipts', { method: 'DELETE' });
-      showToast('全データを削除しました');
-      closeDataModal();
     }
 
-    resetForm();
+    async function resetAllData() {
+      if (!confirm('サーバー上の全レシートを削除します。よろしいですか？')) return;
+      const res = await fetch('/api/receipts', { method: 'DELETE' });
+      if (res.ok) showToast('全データを削除しました');
+    }
+
     initApp();
   </script>
 </body>
