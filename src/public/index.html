@@ -152,7 +152,7 @@
       align-items: center;
       gap: 2px;
     }
-    body.mode-mobile nav.nav-bar button .nav-ico { font-size: 1.05rem; }
+    body.mode-mobile nav.nav-bar button .nav-ico { font-size: 1.04rem; }
     body.mode-mobile nav.nav-bar button.active { color: var(--primary); }
     body.mode-mobile .sidebar-quick { display: none; }
     body.mode-mobile main { max-width: 720px; margin: 12px auto 85px; padding: 0 12px; }
@@ -188,6 +188,7 @@
     }
     input:focus, select:focus { outline: 2px solid #93c5fd; border-color: var(--primary); }
 
+    /* 特売日バナー */
     .sale-banner {
       background: #fef3c7;
       border: 1px solid #f59e0b;
@@ -199,6 +200,7 @@
       font-weight: 700;
     }
 
+    /* ワンタップ定型支出ボタン群 */
     .quick-preset-grid {
       display: flex;
       flex-wrap: wrap;
@@ -230,6 +232,7 @@
       font-weight: 800;
     }
 
+    /* 支出/収入モード切替ピル */
     .entry-mode-switch {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -403,6 +406,7 @@
     .bar-track { height: 10px; background: #e5e7eb; border-radius: 999px; overflow: hidden; }
     .bar-fill { height: 100%; background: var(--primary); border-radius: 999px; }
 
+    /* 12ヶ月収支グループ縦棒グラフ */
     .trend-chart {
       display: grid;
       grid-template-columns: repeat(12, 1fr);
@@ -448,6 +452,7 @@
     .line-row:last-child { border-bottom: none; }
     .checked-text { text-decoration: line-through; color: var(--muted); }
 
+    /* 月間カレンダー */
     .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
     .cal-head { text-align: center; font-size: 0.76rem; font-weight: 700; color: var(--muted); padding: 4px 0; }
     .cal-cell {
@@ -472,6 +477,7 @@
     .cal-exp { color: #b45309; background: #fef3c7; border-radius: 4px; padding: 1px 4px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .cal-sale { color: #92400e; background: #fde68a; border-radius: 4px; padding: 1px 4px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+    /* モーダル＆管理画面 */
     .modal-backdrop {
       display: none;
       position: fixed;
@@ -712,16 +718,22 @@
       <section id="tab-home" class="tab-panel active">
         <div id="home-sale-banner" class="sale-banner" style="display:none;"></div>
 
+        <!-- ワンタップ定型支出（クイック登録） -->
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
             <h2 style="margin:0;">⚡ ワンタップ定型支出（コンビニ・自販機など）</h2>
-            <button type="button" class="btn btn-outline btn-sm" onclick="switchTab('entry')">レシート詳細入力へ ▶</button>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn btn-outline btn-sm" onclick="switchTab('usersettings'); switchUserSettingsSubTab('shortcuts');">⚙️ ボタン編集</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="switchTab('entry')">詳細入力へ ▶</button>
+            </div>
           </div>
           <div id="home-quick-presets" class="quick-preset-grid"></div>
         </div>
 
+        <!-- 今日のサマリー -->
         <div class="summary-grid" id="home-summary-grid"></div>
 
+        <!-- AIメニュー候補（今日の献立提案＆買い足し食材追加） -->
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
             <h2 style="margin:0;">🍳 AIメニュー候補（冷蔵庫の食材から献立提案）</h2>
@@ -734,6 +746,7 @@
         </div>
 
         <div class="grid-2">
+          <!-- 左：期限切れ・期限間近の食材（部分消費対応） -->
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
               <h2 style="margin:0;">⏳ 期限間近・超過の食材</h2>
@@ -742,6 +755,7 @@
             <div id="home-expiry-list"></div>
           </div>
 
+          <!-- 右：買い物リスト（未購入） -->
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
               <h2 style="margin:0;">🛒 買い物リスト（未購入）</h2>
@@ -751,8 +765,10 @@
           </div>
         </div>
 
+        <!-- 今日の記録 -->
         <div class="card" id="home-today-records"></div>
 
+        <!-- ホーム：在庫切れ・残りわずかの常備品 ＆ 貯金目標進捗 -->
         <div class="grid-2">
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
@@ -779,6 +795,7 @@
           <button type="button" id="btn-mode-income" class="income" onclick="switchEntryMode('income')">💰 収入（給与・臨時収入）</button>
         </div>
 
+        <!-- 1A. 支出入力フォーム -->
         <div id="expense-entry-wrap">
           <div class="card" style="padding:12px 16px;">
             <div style="font-size:0.8rem; font-weight:700; color:var(--muted); margin-bottom:6px;">⚡ ワンタップ定型支出（即保存）</div>
@@ -937,6 +954,7 @@
           </div>
         </div>
 
+        <!-- 1B. 収入入力フォーム -->
         <div id="income-entry-wrap" style="display:none; max-width:620px;">
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
@@ -1008,7 +1026,7 @@
         <div class="history-cards-grid" id="history-list"></div>
       </section>
 
-      <!-- 3. 月間カレンダー -->
+      <!-- 3. 月間カレンダー（収入・支出・期限・特売日） -->
       <section id="tab-calendar" class="tab-panel">
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
@@ -1024,13 +1042,14 @@
         <div class="card" id="cal-day-detail"></div>
       </section>
 
-      <!-- 4. 賞味期限 ＆ 日用品・常備品ストック在庫管理 -->
+      <!-- 4. 賞味期限 ＆ 日用品・常備品ストック在庫管理 ＆ AIメニュー候補 -->
       <section id="tab-expiry" class="tab-panel">
         <div class="entry-mode-switch" style="margin-bottom:12px;">
           <button type="button" id="btn-sub-expiry" class="active expense" onclick="switchExpirySubMode('expiry')">⏳ 賞味期限管理</button>
           <button type="button" id="btn-sub-stock" class="income" onclick="switchExpirySubMode('stock')">📦 常備品・日用品ストック</button>
         </div>
 
+        <!-- 4A. 賞味期限サブパネル -->
         <div id="subpanel-expiry">
           <div class="card">
             <div class="grid-2" style="margin-bottom:10px;">
@@ -1051,10 +1070,10 @@
 
             <div class="sub-panel" style="margin-bottom:0;">
               <div class="sub-panel-title">
-                <span>使い切りAIメニュー候補・外部レシピ検索（下の食材をチェック）</span>
+                <span>使い切りレシピ検索・AIメニュー候補（下の食材をチェック）</span>
               </div>
               <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                <button type="button" class="btn btn-primary btn-sm" onclick="requestAIMenuCandidates(true)">🍳 AIメニュー候補（買物連携）</button>
+                <button type="button" class="btn btn-primary btn-sm" onclick="requestAIMenuCandidates(true)">🍳 AIメニュー候補（買物リスト連携）</button>
                 <button type="button" class="btn btn-outline btn-sm" onclick="openExternalRecipeSearch('cookpad')">クックパッド</button>
                 <button type="button" class="btn btn-outline btn-sm" onclick="openExternalRecipeSearch('google')">Google検索</button>
               </div>
@@ -1064,6 +1083,7 @@
           <div class="card" id="expiry-list"></div>
         </div>
 
+        <!-- 4B. 日用品・常備品ストック在庫サブパネル -->
         <div id="subpanel-stock" style="display:none;">
           <div class="card">
             <h2>日用品・常備品をストック登録</h2>
@@ -1096,12 +1116,12 @@
         </div>
       </section>
 
-      <!-- 5. 買い物リスト -->
+      <!-- 5. 買い物リスト（定例セット一括追加対応） -->
       <section id="tab-shopping" class="tab-panel">
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
             <h2 style="margin:0;">📦 定例買い物セット（ワンタップ一括追加）</h2>
-            <button type="button" class="btn btn-outline btn-sm" onclick="switchTab('usersettings')">ユーザー設定で編集</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="switchTab('usersettings'); switchUserSettingsSubTab('shortcuts');">⚙️ セット編集</button>
           </div>
           <div id="shopping-templates-grid" class="quick-preset-grid"></div>
         </div>
@@ -1138,10 +1158,11 @@
         </div>
       </section>
 
-      <!-- 6. 統計・引き落とし予定 -->
+      <!-- 6. 統計・AI家計診断・引き落とし予定・廃棄ランキング・底値 -->
       <section id="tab-stats" class="tab-panel">
         <div class="summary-grid" id="stats-summary"></div>
 
+        <!-- AI家計診断＆節約アドバイス -->
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
             <h2 style="margin:0;">🤖 AI家計診断＆節約アドバイス</h2>
@@ -1152,6 +1173,7 @@
 
         <div class="card" id="stats-card-bills"></div>
 
+        <!-- 貯金目標（ウィッシュリスト・積立ゴール）トラッカー -->
         <div class="card">
           <h2 style="margin-bottom:10px;">🎯 貯金目標（ウィッシュリスト・積立ゴール）</h2>
           <div class="grid-4" style="margin-bottom:10px;">
@@ -1196,14 +1218,14 @@
         </div>
       </section>
 
-      <!-- 7. 各ユーザー個別設定タブ -->
+      <!-- 7. ユーザー個別設定タブ（アカウントごとのカード引落・予算・マスタ・定型・固定費・特売・セット） -->
       <section id="tab-usersettings" class="tab-panel">
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
             <div>
-              <h2 style="margin:0;">⚙️ <span id="uset-user-name">ユーザー</span> の個別設定</h2>
+              <h2 style="margin:0;">⚙️ ユーザー個別設定（<span id="uset-current-user-name">ログイン中ユーザー</span>）</h2>
               <p style="font-size:0.78rem; color:var(--muted); margin:2px 0 0;">
-                ここで設定したクレジットカード引き落とし日・予算・項目マスタ・定型ボタンは、現在ログイン中のアカウント専用として保存されます。
+                ここで設定したクレジットカードの締め日・引き落とし日・予算・定型支出ボタン・固定費・項目は、現在ログイン中のアカウント専用として保存されます。
               </p>
             </div>
             <button type="button" class="btn btn-primary" onclick="saveCurrentUserSettings()">このユーザーの設定を保存</button>
@@ -1213,13 +1235,13 @@
             <button type="button" class="active" data-utab="cards" onclick="switchUserSettingsSubTab('cards')">💳 カード引落設定</button>
             <button type="button" data-utab="budget" onclick="switchUserSettingsSubTab('budget')">💰 予算・初期値</button>
             <button type="button" data-utab="masters" onclick="switchUserSettingsSubTab('masters')">🏷️ 項目マスタ</button>
-            <button type="button" data-utab="shortcuts" onclick="switchUserSettingsSubTab('shortcuts')">⚡ 定型支出・特売・セット</button>
+            <button type="button" data-utab="shortcuts" onclick="switchUserSettingsSubTab('shortcuts')">⚡ 定型支出・固定費・特売・セット</button>
           </div>
 
           <!-- サブタブ1: カード引落設定 -->
-          <div id="upane-cards" class="user-set-pane active">
+          <div id="upane-cards" class="user-set-pane">
             <p style="font-size:0.82rem; color:var(--muted); margin-top:0;">
-              あなたのクレジットカード・後払い方法ごとに「締め日（31＝末日）」と「引き落とし月・日」を設定できます。
+              あなたのカード・後払い方法ごとに「締め日（31＝末日）」と「引き落とし月・日」を設定できます。
             </p>
             <div id="uset-card-schedules"></div>
           </div>
@@ -1261,8 +1283,8 @@
 
           <!-- サブタブ3: 項目マスタ -->
           <div id="upane-masters" class="user-set-pane" style="display:none;">
-            <p style="font-size:0.78rem; color:var(--muted); margin:0 0 10px;">
-              ※ 各項目（<code>⋮⋮</code>）をドラッグ＆ドロップすると表示順を入れ替えられます。
+            <p style="font-size:0.78rem; color:var(--muted); margin-top:0;">
+              ※ 各項目（<code>⋮⋮</code>）をドラッグ＆ドロップすると表示順を入れ替えられます（保存ボタンで確定）。
             </p>
             <div style="margin-bottom:10px;">
               <label>購入者・受取人一覧</label>
@@ -1272,16 +1294,14 @@
                 <button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addUserMasterTag('payers', 'uset-new-payer')">追加</button>
               </div>
             </div>
-
             <div style="margin-bottom:10px;">
-              <label>支払方法一覧（追加後に「カード引落設定」タブで引落日を設定できます）</label>
+              <label>支払方法一覧（カード引落設定の対象にも連動）</label>
               <div id="uset-pay-tags" class="tag-list"></div>
               <div style="display:flex; gap:6px;">
-                <input type="text" id="uset-new-pay" placeholder="例: 楽天カード、三井住友カード" />
+                <input type="text" id="uset-new-pay" placeholder="例: 三井住友カード、楽天カード" />
                 <button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addUserMasterTag('paymentMethods', 'uset-new-pay')">追加</button>
               </div>
             </div>
-
             <div style="margin-bottom:10px;">
               <label>保管場所一覧</label>
               <div id="uset-stor-tags" class="tag-list"></div>
@@ -1290,7 +1310,6 @@
                 <button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addUserMasterTag('storages', 'uset-new-stor')">追加</button>
               </div>
             </div>
-
             <div style="margin-bottom:10px;">
               <label>支出カテゴリ一覧</label>
               <div id="uset-cat-tags" class="tag-list"></div>
@@ -1299,8 +1318,7 @@
                 <button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addUserMasterTag('categories', 'uset-new-cat')">追加</button>
               </div>
             </div>
-
-            <div>
+            <div style="margin-bottom:0;">
               <label>収入カテゴリ一覧</label>
               <div id="uset-inccat-tags" class="tag-list"></div>
               <div style="display:flex; gap:6px;">
@@ -1310,10 +1328,10 @@
             </div>
           </div>
 
-          <!-- サブタブ4: 定型支出・特売・定例セット -->
+          <!-- サブタブ4: 定型支出・固定費・特売・定例セット -->
           <div id="upane-shortcuts" class="user-set-pane" style="display:none;">
             <div class="sub-panel">
-              <div class="sub-panel-title"><span>ワンタップ定型支出ボタン</span></div>
+              <div class="sub-panel-title"><span>⚡ ワンタップ定型支出ボタン（ホーム・入力画面に即反映）</span></div>
               <div class="grid-3" style="margin-bottom:6px;">
                 <input type="text" id="uqp-label" placeholder="ボタン名（例: ☕ コーヒー）" />
                 <input type="text" id="uqp-store" placeholder="店舗名（例: セブンイレブン）" />
@@ -1328,7 +1346,28 @@
             </div>
 
             <div class="sub-panel">
-              <div class="sub-panel-title"><span>店舗の特売日・ポイントデー設定</span></div>
+              <div class="sub-panel-title">
+                <span>🔁 固定費・サブスクの毎月自動計上（あなた専用）</span>
+                <button type="button" class="btn btn-outline btn-sm" onclick="runUserRecurringNow()">今すぐ未計上分を反映</button>
+              </div>
+              <div class="grid-3" style="margin-bottom:6px;">
+                <input type="text" id="urec-title" placeholder="項目名（例: ネット回線、サブスク）" />
+                <input type="number" id="urec-amount" min="1" placeholder="月額（円）" />
+                <div class="input-with-suffix">
+                  <input type="number" id="urec-day" min="1" max="31" step="1" value="25" placeholder="1〜31" oninput="clampDayInput(this)" onblur="clampDayInput(this, true)" />
+                  <span class="suffix">日</span>
+                </div>
+              </div>
+              <div class="grid-3" style="margin-bottom:8px;">
+                <select id="urec-payer"></select>
+                <select id="urec-pay"></select>
+                <button type="button" class="btn btn-primary btn-sm" onclick="addUserRecurringRule()">固定費を追加</button>
+              </div>
+              <div id="uset-recurring-list" style="font-size:0.84rem;"></div>
+            </div>
+
+            <div class="sub-panel">
+              <div class="sub-panel-title"><span>🏷️ 店舗の特売日・ポイントデー設定</span></div>
               <div class="grid-2" style="margin-bottom:6px;">
                 <input type="text" id="usale-store" list="store-list" placeholder="店舗名（例: ゲンキー、イオン）" />
                 <input type="text" id="usale-label" placeholder="内容（例: ポイント5倍、5%OFF）" />
@@ -1354,7 +1393,7 @@
             </div>
 
             <div class="sub-panel" style="margin-bottom:0;">
-              <div class="sub-panel-title"><span>定例買い物セット（テンプレート）</span></div>
+              <div class="sub-panel-title"><span>📦 定例買い物セット（テンプレート）</span></div>
               <div class="grid-2" style="margin-bottom:6px;">
                 <input type="text" id="utpl-title" placeholder="セット名（例: 朝ごはんセット）" />
                 <input type="text" id="utpl-items" placeholder="商品と個数（例: 牛乳×1, 卵×1, パン×1）" />
@@ -1365,7 +1404,7 @@
           </div>
 
           <div style="margin-top:14px;">
-            <button type="button" class="btn btn-primary" style="width:100%; padding:10px;" onclick="saveCurrentUserSettings()">このユーザーの設定を保存する</button>
+            <button type="button" class="btn btn-primary" style="width:100%; padding:10px;" onclick="saveCurrentUserSettings()">このユーザーの設定を保存</button>
           </div>
         </div>
       </section>
@@ -1421,7 +1460,7 @@
     </div>
   </div>
 
-  <!-- 管理画面モーダル -->
+  <!-- システム管理画面モーダル -->
   <div id="admin-modal" class="modal-backdrop" onclick="if(event.target===this) closeAdminModal()">
     <div class="modal">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
@@ -1437,8 +1476,9 @@
         </div>
       </div>
 
+      <!-- 管理パスワードロック画面 -->
       <div id="admin-lock-box" style="text-align:center; padding:18px 10px;">
-        <p style="font-size:0.88rem; color:var(--muted); margin-top:0;">ユーザーアカウント追加・全体マスタ・OCR・監査ログを開くには管理者ユーザー名と管理パスワードを入力してください。</p>
+        <p style="font-size:0.88rem; color:var(--muted); margin-top:0;">ユーザー追加・パスワード変更・JAN登録・OCR通知・監査ログを開くには管理者アカウント名と管理パスワードを入力してください。</p>
         <div style="display:grid; gap:8px; max-width:340px; margin:0 auto;">
           <input type="text" id="admin-user-input" placeholder="管理者ユーザー名（例: admin）" autocomplete="username" onkeydown="if(event.key==='Enter') submitAdminPassword()" />
           <div style="display:flex; gap:8px;">
@@ -1449,10 +1489,11 @@
         <p id="admin-lock-msg" style="color:var(--danger); font-size:0.82rem; font-weight:700; margin:8px 0 0;"></p>
       </div>
 
+      <!-- 管理パスワード認証後の詳細設定 -->
       <div id="admin-panel-body" style="display:none;">
         <div class="admin-tabs">
           <button type="button" class="active" data-atab="general" onclick="switchAdminTab('general')">ユーザー・初期マスタ</button>
-          <button type="button" data-atab="recurring" onclick="switchAdminTab('recurring')">固定費・JAN登録</button>
+          <button type="button" data-atab="recurring" onclick="switchAdminTab('recurring')">JANバーコード登録</button>
           <button type="button" data-atab="merge" onclick="switchAdminTab('merge')">表記ゆれ統合</button>
           <button type="button" data-atab="ocr" onclick="switchAdminTab('ocr')">OCR・通知</button>
           <button type="button" data-atab="system" onclick="switchAdminTab('system')">システム・容量</button>
@@ -1460,10 +1501,10 @@
           <button type="button" data-atab="data" onclick="switchAdminTab('data')">認証・データ</button>
         </div>
 
-        <!-- タブ1: ユーザーアカウント管理 ＆ 新規ユーザー既定マスタ -->
+        <!-- タブ1: ユーザー管理・新規ユーザーの初期マスタ -->
         <div id="apane-general" class="admin-pane active">
           <div class="sub-panel" style="margin-bottom:12px;">
-            <div class="sub-panel-title"><span>ユーザーアカウント管理（パスワード必須・アカウント別独立認証）</span></div>
+            <div class="sub-panel-title"><span>ユーザーアカウント管理（個別パスワード・データ分離）</span></div>
             <div id="adm-users-list" style="margin-bottom:8px;"></div>
             <div class="grid-3" style="gap:6px;">
               <input type="text" id="adm-new-user-name" placeholder="新しいアカウント名（必須）" />
@@ -1472,36 +1513,12 @@
             </div>
           </div>
 
-          <div class="grid-3" style="margin-bottom:10px;">
-            <div>
-              <label>新規ユーザー既定 月間予算（円）</label>
-              <input type="number" id="adm-monthly-budget" min="0" step="1000" />
-            </div>
-            <div>
-              <label>既定 期限アラート日数</label>
-              <input type="number" id="adm-warn-days" min="0" max="30" />
-            </div>
-            <div>
-              <label>既定 初期税区分</label>
-              <select id="adm-def-tax">
-                <option value="内税">内税</option>
-                <option value="外税">外税</option>
-              </select>
-            </div>
-          </div>
-          <div class="grid-2" style="margin-bottom:10px;">
-            <div>
-              <label>既定 初期購入者</label>
-              <select id="adm-def-payer"></select>
-            </div>
-            <div>
-              <label>既定 初期支払方法</label>
-              <select id="adm-def-payment"></select>
-            </div>
-          </div>
+          <p style="font-size:0.78rem; color:var(--muted); margin:0 0 10px;">
+            ※ 下記は新規アカウント作成時の既定マスタです。各ユーザーの個別設定は「⚙️ ユーザー設定」タブで変更できます。
+          </p>
 
           <div style="margin-bottom:10px;">
-            <label>既定 支出カテゴリ一覧</label>
+            <label>既定の支出カテゴリ一覧</label>
             <div id="adm-cat-tags" class="tag-list"></div>
             <div style="display:flex; gap:6px;">
               <input type="text" id="adm-new-cat" placeholder="新しい支出カテゴリ名" />
@@ -1510,7 +1527,7 @@
           </div>
 
           <div style="margin-bottom:12px;">
-            <label>既定 支払方法一覧</label>
+            <label>既定の支払方法一覧</label>
             <div id="adm-pay-tags" class="tag-list"></div>
             <div style="display:flex; gap:6px;">
               <input type="text" id="adm-new-pay" placeholder="新しい支払方法" />
@@ -1518,35 +1535,13 @@
             </div>
           </div>
 
-          <button type="button" class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">ユーザー・全体設定を保存</button>
+          <button type="button" class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">ユーザー・既定マスタ設定を保存</button>
         </div>
 
-        <!-- タブ2: 固定費・JANコード手動登録 ＆ マスタ一覧 -->
+        <!-- タブ2: JANコード手動登録 ＆ マスタ一覧（固定費は各ユーザー設定へ移動） -->
         <div id="apane-recurring" class="admin-pane">
-          <div class="sub-panel">
-            <div class="sub-panel-title">
-              <span>固定費・サブスクの毎月自動計上</span>
-              <button type="button" class="btn btn-outline btn-sm" onclick="runRecurringNow()">今すぐ未計上分を反映</button>
-            </div>
-            <div class="grid-3" style="margin-bottom:6px;">
-              <input type="text" id="rec-title" placeholder="項目名（例: ネット回線）" />
-              <input type="number" id="rec-amount" min="1" placeholder="月額（円）" />
-              <div class="input-with-suffix">
-                <input type="number" id="rec-day" min="1" max="31" step="1" value="25" placeholder="1〜31" oninput="clampDayInput(this)" onblur="clampDayInput(this, true)" />
-                <span class="suffix">日</span>
-              </div>
-            </div>
-            <div class="grid-3" style="margin-bottom:8px;">
-              <select id="rec-payer"></select>
-              <select id="rec-pay"></select>
-              <button type="button" class="btn btn-primary btn-sm" onclick="addRecurringRule()">固定費を追加</button>
-            </div>
-            <div id="adm-recurring-list" style="font-size:0.84rem;"></div>
-          </div>
-
-          <!-- JANバーコード手動登録UI（U4実装） -->
           <div class="sub-panel" style="margin-bottom:0;">
-            <div class="sub-panel-title"><span>JANバーコードマスタ手動登録・一覧</span></div>
+            <div class="sub-panel-title"><span>JANバーコードマスタ手動登録・一覧（全ユーザー共通学習マスタ）</span></div>
             <div class="grid-3" style="margin-bottom:6px;">
               <input type="text" id="jan-add-code" inputmode="numeric" placeholder="JANコード（13桁/8桁）" />
               <input type="text" id="jan-add-name" placeholder="商品名（例: 明治おいしい牛乳）" />
@@ -1562,7 +1557,7 @@
               <input type="number" id="jan-add-days" min="0" placeholder="目安消費日数（任意）" />
               <button type="button" class="btn btn-primary btn-sm" onclick="saveManualBarcode()">JANを登録・更新</button>
             </div>
-            <div id="adm-barcode-list" style="max-height:180px; overflow-y:auto; font-size:0.82rem;"></div>
+            <div id="adm-barcode-list" style="max-height:240px; overflow-y:auto; font-size:0.82rem;"></div>
           </div>
         </div>
 
@@ -1599,7 +1594,7 @@
           </div>
         </div>
 
-        <!-- タブ4: OCR・通知 -->
+        <!-- タブ4: OCR・通知（Web Push + Discord） -->
         <div id="apane-ocr" class="admin-pane">
           <div class="sub-panel">
             <div class="sub-panel-title"><span>ブラウザ標準 Web Push 通知（この端末で受信）</span></div>
@@ -1695,7 +1690,7 @@
         <!-- タブ7: 認証・データ管理 -->
         <div id="apane-data" class="admin-pane">
           <div class="sub-panel">
-            <div class="sub-panel-title"><span>Webアクセス時のアカウント認証（5回失敗で5分ロック）</span></div>
+            <div class="sub-panel-title"><span>Webアクセス時のアカウントログイン認証（5回失敗で5分ロック）</span></div>
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--text); margin-bottom:8px;">
               <input type="checkbox" id="adm-req-auth" style="width:auto;" />
               Webサイトを開いたときにアカウント認証を求める
@@ -1733,7 +1728,7 @@
     </div>
   </div>
 
-  <!-- ユーザー切替（パスワード認証付き・手入力形式）モーダル -->
+  <!-- ユーザー切替（パスワード認証付き）モーダル -->
   <div id="user-switch-modal" class="modal-backdrop" onclick="if(event.target===this) closeUserSwitchModal()">
     <div class="modal" style="max-width:360px; text-align:left;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
@@ -1797,7 +1792,7 @@
     const DRAFT_KEY = 'rm_receipt_draft_v2';
     const ACTIVE_USER_KEY = 'rm_active_user_id';
     let activeUserId = localStorage.getItem(ACTIVE_USER_KEY) || 'default';
-    let currentTab = 'home';
+    let activeTabName = 'home';
     let isAdminLoginMode = false;
 
     let appSettings = {
@@ -1847,7 +1842,7 @@
     let barcodeMasterList = [];
     let stockList = [];
     let goalsList = [];
-    let productStatsCache = null; // O2: 底値・統計マップキャッシュ
+    let productStatsCache = new Map();
     let editingId = null;
     let editingIncomeId = null;
     let formImagePath = '';
@@ -1888,8 +1883,6 @@
       const current = users.find((u) => u.id === activeUserId) || users[0];
       btn.textContent = `👤 ${current.name}`;
       btn.title = `現在: ${current.name}（クリックで別ユーザーへ切替・要PW）`;
-      const uTitle = document.getElementById('uset-user-name');
-      if (uTitle) uTitle.textContent = current.name;
     }
 
     function openUserSwitchModal() {
@@ -2201,13 +2194,13 @@
         document.getElementById('login-modal').classList.add('open');
         return;
       }
-      if (res.ok) {
-        appSettings = await res.json();
-        userSettingsDraft = JSON.parse(JSON.stringify(appSettings));
-      }
+      if (res.ok) appSettings = await res.json();
+      userSettingsDraft = JSON.parse(JSON.stringify(appSettings));
       renderHeaderUserSelector();
       syncSelectOptionsFromSettings();
-      renderUserSettingsForm();
+      renderQuickPresets();
+      renderShoppingTemplates();
+      if (activeTabName === 'usersettings') renderUserSettingsPanel();
     }
 
     function syncSelectOptionsFromSettings() {
@@ -2249,22 +2242,19 @@
       eventSource.onerror = () => dot.classList.remove('online');
       eventSource.onmessage = async (e) => {
         const msg = JSON.parse(e.data);
-        if (msg.type === 'settings') {
-          await loadSettings();
-          renderAll();
-        } else if (msg.type !== 'connected') {
-          await loadAllData();
-        }
+        if (msg.type === 'settings') await loadSettings();
+        await loadAllData();
       };
     }
 
     async function loadAllData() {
-      const [rRes, iRes, sRes, stkRes, gRes] = await Promise.all([
+      const [rRes, iRes, sRes, stkRes, gRes, recRes] = await Promise.all([
         apiFetch('/api/receipts'),
         apiFetch('/api/incomes'),
         apiFetch('/api/shopping'),
         apiFetch('/api/stocks'),
-        apiFetch('/api/goals')
+        apiFetch('/api/goals'),
+        apiFetch('/api/recurring')
       ]);
       if (rRes.status === 401 || iRes.status === 401 || sRes.status === 401) {
         isAdminLoginMode = false;
@@ -2277,8 +2267,9 @@
       shoppingList = await sRes.json();
       stockList = stkRes.ok ? await stkRes.json() : [];
       goalsList = gRes.ok ? await gRes.json() : [];
+      recurringList = recRes.ok ? await recRes.json() : [];
 
-      rebuildProductStatsCache(); // O2: キャッシュ再計算
+      rebuildProductStatsCache();
       updateDatalists();
       renderAll();
     }
@@ -2287,15 +2278,17 @@
     function renderQuickPresets() {
       const presets = appSettings.quickPresets || [];
       const html = presets.length === 0
-        ? '<span style="font-size:0.8rem; color:var(--muted);">定型支出は未登録です（ユーザー設定の「定型支出・特売・セット」から追加できます）</span>'
+        ? '<span style="font-size:0.8rem; color:var(--muted);">定型支出は未登録です（「⚙️ ユーザー設定」→「定型支出・固定費・特売・セット」から追加できます）</span>'
         : presets.map((p) => `
             <button type="button" class="preset-btn" onclick="triggerQuickPreset('${esc(p.id)}')" title="${esc(p.store)} / ${esc(p.paymentMethod)}">
               <span>${esc(p.label)}</span>
               <span class="p-price">${yen(p.amount)}</span>
             </button>`).join('');
 
-      document.getElementById('home-quick-presets').innerHTML = html;
-      document.getElementById('entry-quick-presets').innerHTML = html;
+      const homeEl = document.getElementById('home-quick-presets');
+      const entryEl = document.getElementById('entry-quick-presets');
+      if (homeEl) homeEl.innerHTML = html;
+      if (entryEl) entryEl.innerHTML = html;
     }
 
     async function triggerQuickPreset(presetId) {
@@ -2336,7 +2329,7 @@
       showToast(`「${p.label}」(${yen(p.amount)}) を登録しました`);
     }
 
-    // --- AIメニュー候補（統合版・買物リスト追加対応） ---
+    // --- AIメニュー候補生成＆買物リスト追加 ---
     function getAvailableIngredientsForMenu(onlyCheckedExpiry = false) {
       if (onlyCheckedExpiry) {
         return [...document.querySelectorAll('.exp-recipe-chk:checked')].map((el) => el.value);
@@ -2433,10 +2426,11 @@
       box.textContent = json.report;
     }
 
-    // --- ホーム画面レンダリング ---
+    // --- ホーム（今日のまとめ）画面レンダリング ---
     function renderHome() {
       renderQuickPresets();
-      renderHomeStocksAndGoals();
+      renderStocks();
+      renderGoals();
 
       const today = todayStr();
       const thisYm = today.slice(0, 7);
@@ -2579,45 +2573,7 @@
       }
     }
 
-    function renderHomeStocksAndGoals() {
-      const homeStkEl = document.getElementById('home-stock-alert-list');
-      const shortages = stockList.filter((s) => s.level === 'empty' || s.level === 'low');
-      if (shortages.length === 0) {
-        homeStkEl.innerHTML = '<p style="color:var(--muted); font-size:0.86rem; margin:4px 0;">在庫切れ・残りわずかの常備品はありません</p>';
-      } else {
-        homeStkEl.innerHTML = shortages.slice(0, 6).map((s) => `
-          <div class="line-row" style="padding:6px 0;">
-            <span>
-              <strong>${esc(s.name)}</strong>
-              <span class="badge ${s.level === 'empty' ? 'badge-danger' : 'badge-warn'}">${s.level === 'empty' ? '在庫切れ' : '残りわずか'}</span>
-            </span>
-            <button type="button" class="btn btn-primary btn-sm" onclick="addStockToShopping('${esc(s.name)}','${esc(s.category)}','${esc(s.note)}')">＋買物リスト</button>
-          </div>`).join('');
-      }
-
-      const homeGoalEl = document.getElementById('home-goals-list');
-      if (goalsList.length === 0) {
-        homeGoalEl.innerHTML = '<p style="color:var(--muted); margin:4px 0; font-size:0.86rem;">登録された貯金目標はありません</p>';
-      } else {
-        homeGoalEl.innerHTML = goalsList.slice(0, 4).map((g) => {
-          const target = Math.max(1, Number(g.target_amount) || 1);
-          const saved = Math.max(0, Number(g.saved_amount) || 0);
-          const pct = Math.min(100, Math.round((saved / target) * 100));
-          return `
-            <div class="bar-row" style="margin-bottom:8px;">
-              <div class="bar-label" style="font-size:0.82rem;">
-                <span><strong>${esc(g.title)}</strong> (${pct}%)</span>
-                <span>${yen(saved)} / ${yen(target)}</span>
-              </div>
-              <div class="bar-track" style="height:8px;">
-                <div class="bar-fill" style="width:${pct}%; background:${saved >= target ? 'var(--success)' : 'var(--primary)'};"></div>
-              </div>
-            </div>`;
-        }).join('');
-      }
-    }
-
-    // --- 履歴・底値・廃棄統計分析マップ（O2: キャッシュ化） ---
+    // --- 履歴・底値・廃棄統計分析キャッシュ（O2最適化） ---
     function rebuildProductStatsCache() {
       const map = new Map();
       [...receipts].reverse().forEach((r) => {
@@ -2676,11 +2632,10 @@
         v.avgPrice = v.count > 0 ? Math.round(v.sumPrice / v.count) : 0;
       }
       productStatsCache = map;
-      return map;
     }
 
     function getProductStatsMap() {
-      return productStatsCache || rebuildProductStatsCache();
+      return productStatsCache;
     }
 
     function updateDatalists() {
@@ -2705,45 +2660,18 @@
       payerSel.value = curPayer;
     }
 
-    // O3: タブ切替時の対象タブ限定描画
     function switchTab(name) {
-      currentTab = name;
+      activeTabName = name;
       document.querySelectorAll('nav.nav-bar button[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
       document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${name}`));
-      renderAll();
-    }
-
-    function renderAll() {
-      switch (currentTab) {
-        case 'home':
-          renderHome();
-          break;
-        case 'entry':
-          renderQuickPresets();
-          break;
-        case 'history':
-          renderHistory();
-          break;
-        case 'calendar':
-          renderCalendar();
-          break;
-        case 'expiry':
-          renderExpiry();
-          renderStocks();
-          break;
-        case 'shopping':
-          renderShopping();
-          break;
-        case 'stats':
-          renderStats();
-          break;
-        case 'usersettings':
-          renderUserSettingsForm();
-          break;
+      if (name === 'usersettings') {
+        userSettingsDraft = JSON.parse(JSON.stringify(appSettings));
+        renderUserSettingsPanel();
+      } else {
+        renderAll();
       }
     }
 
-    // --- 入力モード切替（支出 / 収入） ---
     function switchEntryMode(mode) {
       const isExp = mode === 'expense';
       document.getElementById('btn-mode-expense').classList.toggle('active', isExp);
@@ -2752,7 +2680,6 @@
       document.getElementById('income-entry-wrap').style.display = isExp ? 'none' : 'block';
     }
 
-    // --- 収入入力フォーム処理 ---
     function resetIncomeForm() {
       editingIncomeId = null;
       document.getElementById('inc-form-title').textContent = '収入を登録';
@@ -2812,7 +2739,6 @@
       showToast('収入を削除しました');
     }
 
-    // --- JANバーコードスキャナ ---
     let barcodeTarget = 'entry';
     let barcodeStream = null;
     let barcodeScanTimer = null;
@@ -2908,7 +2834,6 @@
       }
     }
 
-    // --- OCR前の画像トリミング・回転・コントラスト補正 ---
     let cropOriginalImg = null;
     let cropOriginalFile = null;
     let cropRotation = 0;
@@ -3005,7 +2930,6 @@
       }
     }
 
-    // --- 自動下書き保存・復元 ---
     function collectFormPayload() {
       return {
         date: document.getElementById('f-date').value || todayStr(),
@@ -3479,7 +3403,6 @@
       showToast('削除しました');
     }
 
-    // --- 履歴＆月次/年間収支バランス＆カテゴリ別予算 ---
     function changeMonth(delta) {
       if (periodMode === 'year') {
         const [y, m] = selectedMonth.split('-').map(Number);
@@ -3735,7 +3658,7 @@
         </div>`).join('');
     }
 
-    // --- 月間カレンダー ---
+    // --- 月間カレンダー（収入・支出・期限・特売日） ---
     function renderCalendar() {
       document.getElementById('cal-month-label').textContent = selectedMonth;
       const [y, m] = selectedMonth.split('-').map(Number);
@@ -3842,7 +3765,7 @@
       `;
     }
 
-    // --- 賞味期限 ＆ 常備品ストック ---
+    // --- 賞味期限 ＆ 残り個数（部分消費） ＆ 常備品ストック ---
     function switchExpirySubMode(mode) {
       const isExp = mode === 'expiry';
       document.getElementById('btn-sub-expiry').classList.toggle('active', isExp);
@@ -3930,6 +3853,21 @@
               </div>
             </div>`;
         }).join('');
+      }
+
+      const homeEl = document.getElementById('home-stock-alert-list');
+      const shortages = stockList.filter((s) => s.level === 'empty' || s.level === 'low');
+      if (shortages.length === 0) {
+        homeEl.innerHTML = '<p style="color:var(--muted); font-size:0.86rem; margin:4px 0;">在庫切れ・残りわずかの常備品はありません</p>';
+      } else {
+        homeEl.innerHTML = shortages.slice(0, 6).map((s) => `
+          <div class="line-row" style="padding:6px 0;">
+            <span>
+              <strong>${esc(s.name)}</strong>
+              <span class="badge ${s.level === 'empty' ? 'badge-danger' : 'badge-warn'}">${s.level === 'empty' ? '在庫切れ' : '残りわずか'}</span>
+            </span>
+            <button type="button" class="btn btn-primary btn-sm" onclick="addStockToShopping('${esc(s.name)}','${esc(s.category)}','${esc(s.note)}')">＋買物リスト</button>
+          </div>`).join('');
       }
     }
 
@@ -4032,7 +3970,7 @@
       }).join('');
     }
 
-    // --- 買い物リスト ＆ 定例セット ＆ HTTP対応クリップボードコピー（O8） ---
+    // --- 買い物リスト ＆ 定例セット ---
     function renderShoppingTemplates() {
       const el = document.getElementById('shopping-templates-grid');
       if (!el) return;
@@ -4119,17 +4057,21 @@
       try {
         if (navigator.clipboard && window.isSecureContext) {
           await navigator.clipboard.writeText(text);
-        } else {
-          const ta = document.createElement('textarea');
-          ta.value = text;
-          ta.style.position = 'fixed';
-          ta.style.opacity = '0';
-          document.body.appendChild(ta);
-          ta.select();
-          document.execCommand('copy');
-          ta.remove();
+          showToast('買い物リストをクリップボードにコピーしました');
+          return;
         }
-        showToast('買い物リストをクリップボードにコピーしました');
+      } catch {}
+
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast(ok ? '買い物リストをクリップボードにコピーしました' : 'コピーに失敗しました');
       } catch {
         showToast('コピーに失敗しました');
       }
@@ -4237,8 +4179,11 @@
 
     function renderGoals() {
       const statsEl = document.getElementById('stats-goals-list');
+      const homeEl = document.getElementById('home-goals-list');
+
       if (goalsList.length === 0) {
         statsEl.innerHTML = '<p style="color:var(--muted); margin:0; font-size:0.86rem;">貯金目標はまだ登録されていません</p>';
+        homeEl.innerHTML = '<p style="color:var(--muted); margin:4px 0; font-size:0.86rem;">登録された貯金目標はありません</p>';
         return;
       }
 
@@ -4270,6 +4215,22 @@
               <button type="button" class="btn btn-outline btn-sm" onclick="addSavingsAmount('${g.id}', 5000)">+¥5,000</button>
               <button type="button" class="btn btn-primary btn-sm" onclick="promptCustomSavings('${g.id}', '${esc(g.title)}')">金額指定</button>
               <button type="button" class="btn btn-danger btn-sm" onclick="deleteSavingsGoal('${g.id}')">削除</button>
+            </div>
+          </div>`;
+      }).join('');
+
+      homeEl.innerHTML = goalsList.slice(0, 4).map((g) => {
+        const target = Math.max(1, Number(g.target_amount) || 1);
+        const saved = Math.max(0, Number(g.saved_amount) || 0);
+        const pct = Math.min(100, Math.round((saved / target) * 100));
+        return `
+          <div class="bar-row" style="margin-bottom:8px;">
+            <div class="bar-label" style="font-size:0.82rem;">
+              <span><strong>${esc(g.title)}</strong> (${pct}%)</span>
+              <span>${yen(saved)} / ${yen(target)}</span>
+            </div>
+            <div class="bar-track" style="height:8px;">
+              <div class="bar-fill" style="width:${pct}%; background:${saved >= target ? 'var(--success)' : 'var(--primary)'};"></div>
             </div>
           </div>`;
       }).join('');
@@ -4338,11 +4299,8 @@
       const bills = calcCardSchedulesSummary();
       if (bills.length === 0) {
         el.innerHTML = `
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-            <h2 style="margin:0;">クレジットカード・後払い 引き落とし予定額</h2>
-            <button type="button" class="btn btn-outline btn-sm" onclick="switchTab('usersettings')">引落日を設定する</button>
-          </div>
-          <p style="color:var(--muted); margin:8px 0 0; font-size:0.86rem;">有効な締め日・引き落とし日設定がありません。「ユーザー設定」タブから自分のカード締め日・引落日を設定できます。</p>
+          <h2>クレジットカード・後払い 引き落とし予定額</h2>
+          <p style="color:var(--muted); margin:0; font-size:0.86rem;">有効な締め日・引き落とし日設定がありません。「⚙️ ユーザー設定」タブの「カード引落設定」から設定できます。</p>
         `;
         return;
       }
@@ -4370,6 +4328,7 @@
       `;
     }
 
+    // --- 統計・12ヶ月収支推移・立替精算・廃棄ランキング・底値 ---
     function renderBestPrices() {
       const el = document.getElementById('best-price-list');
       const q = (document.getElementById('best-price-search')?.value || '').trim().toLowerCase();
@@ -4484,7 +4443,7 @@
       if (allPayers.length <= 1) {
         settlementEl.innerHTML = `
           <h2>購入者（立替）集計</h2>
-          <p style="color:var(--muted); margin:0; font-size:0.86rem;">購入者: <strong>${esc(allPayers[0] || '自分')}</strong>（合計 ${yen(totalAllPayers)}）※ユーザー設定から家族等の購入者を追加すると立替精算額を自動計算します。</p>
+          <p style="color:var(--muted); margin:0; font-size:0.86rem;">購入者: <strong>${esc(allPayers[0] || '自分')}</strong>（合計 ${yen(totalAllPayers)}）※「⚙️ ユーザー設定」から購入者を追加すると立替精算額を自動計算します。</p>
         `;
       } else {
         const perPerson = totalAllPayers / allPayers.length;
@@ -4561,18 +4520,32 @@
             </div>`).join(''));
     }
 
-    // =========================================================================
-    // ユーザー個別設定タブ（クレカ引落日・予算・マスタ・ショートカット）
-    // =========================================================================
-    function switchUserSettingsSubTab(name) {
-      document.querySelectorAll('#tab-usersettings .admin-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.utab === name));
+    // アクティブタブ限定描画（O3最適化）
+    function renderAll() {
+      if (activeTabName === 'home') renderHome();
+      else if (activeTabName === 'history') renderHistory();
+      else if (activeTabName === 'calendar') renderCalendar();
+      else if (activeTabName === 'expiry') { renderExpiry(); renderStocks(); }
+      else if (activeTabName === 'shopping') renderShopping();
+      else if (activeTabName === 'stats') renderStats();
+      else if (activeTabName === 'usersettings') renderUserSettingsPanel();
+    }
+
+    // --- ユーザー個別設定タブ（アカウントごとのカード引落・予算・マスタ・定型・固定費・特売・セット） ---
+    function switchUserSettingsSubTab(sub) {
+      document.querySelectorAll('#tab-usersettings .admin-tabs button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.utab === sub);
+      });
       document.querySelectorAll('#tab-usersettings .user-set-pane').forEach((p) => {
-        p.style.display = p.id === `upane-${name}` ? 'block' : 'none';
+        p.style.display = p.id === `upane-${sub}` ? 'block' : 'none';
       });
     }
 
-    function renderUserSettingsForm() {
-      if (!userSettingsDraft) return;
+    function renderUserSettingsPanel() {
+      if (!userSettingsDraft) userSettingsDraft = JSON.parse(JSON.stringify(appSettings));
+      const u = (appSettings.users || []).find((x) => x.id === activeUserId);
+      document.getElementById('uset-current-user-name').textContent = u ? u.name : activeUserId;
+
       document.getElementById('uset-monthly-budget').value = userSettingsDraft.monthlyBudget ?? 50000;
       document.getElementById('uset-warn-days').value = userSettingsDraft.expiryWarnDays ?? 3;
       document.getElementById('uset-def-tax').value = userSettingsDraft.defaultTaxType || '内税';
@@ -4678,15 +4651,13 @@
     function renderUserSortableTagList(containerId, key) {
       const container = document.getElementById(containerId);
       const list = userSettingsDraft?.[key] || [];
-      container.innerHTML = list
-        .map((val, idx) => `
-          <span class="tag-chip" data-idx="${idx}">
-            <span class="grip" aria-hidden="true">⋮⋮</span>
-            <span>${esc(val)}</span>
-            <button type="button" class="del-btn" title="削除" onclick="removeUserMasterTag('${key}', ${idx})">×</button>
-          </span>`)
-        .join('');
-      attachGenericPointerSort(container, () => userSettingsDraft[key], renderUserSettingsForm);
+      container.innerHTML = list.map((val, idx) => `
+        <span class="tag-chip" data-idx="${idx}">
+          <span class="grip" aria-hidden="true">⋮⋮</span>
+          <span>${esc(val)}</span>
+          <button type="button" class="del-btn" title="削除" onclick="removeUserMasterTag('${key}', ${idx})">×</button>
+        </span>`).join('');
+      attachPointerSortToObj(container, userSettingsDraft, key, renderUserSettingsPanel);
     }
 
     function addUserMasterTag(key, inputId) {
@@ -4695,13 +4666,13 @@
       if (!userSettingsDraft[key]) userSettingsDraft[key] = [];
       if (!userSettingsDraft[key].includes(val)) userSettingsDraft[key].push(val);
       document.getElementById(inputId).value = '';
-      renderUserSettingsForm();
+      renderUserSettingsPanel();
     }
 
     function removeUserMasterTag(key, idx) {
       if (!userSettingsDraft || userSettingsDraft[key].length <= 1) return showToast('最低1項目は必要です');
       userSettingsDraft[key].splice(idx, 1);
-      renderUserSettingsForm();
+      renderUserSettingsPanel();
     }
 
     function renderUserShortcutsEditors() {
@@ -4716,12 +4687,36 @@
               <button type="button" class="btn btn-danger btn-sm" onclick="userSettingsDraft.quickPresets.splice(${idx},1); renderUserShortcutsEditors();">削除</button>
             </div>`).join('');
 
+      // ユーザー別固定費エディタ
+      const payers = userSettingsDraft?.payers || ['自分'];
+      const pays = userSettingsDraft?.paymentMethods || ['クレジットカード'];
+      const recPayerEl = document.getElementById('urec-payer');
+      const recPayEl = document.getElementById('urec-pay');
+      if (recPayerEl) recPayerEl.innerHTML = payers.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
+      if (recPayEl) recPayEl.innerHTML = pays.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
+
+      const recListEl = document.getElementById('uset-recurring-list');
+      if (recListEl) {
+        recListEl.innerHTML = recurringList.length === 0
+          ? '<p style="color:var(--muted); margin:4px 0;">登録された固定費はありません</p>'
+          : recurringList.map((r) => `
+              <div class="line-row" style="padding:5px 0;">
+                <span>毎月${r.day_of_month}日: <strong>${esc(r.title)}</strong> ${yen(r.amount)} (${esc(r.payer)} / ${esc(r.payment_method)})</span>
+                <div style="display:flex; gap:4px;">
+                  <button type="button" class="btn btn-outline btn-sm" onclick="toggleUserRecurring('${r.id}', ${!r.active})">${r.active ? '有効中' : '停止中'}</button>
+                  <button type="button" class="btn btn-danger btn-sm" onclick="deleteUserRecurring('${r.id}')">削除</button>
+                </div>
+              </div>`).join('');
+      }
+
       const dowNames = ['日', '月', '火', '水', '木', '金', '土'];
       const sales = userSettingsDraft?.storeSales || [];
       document.getElementById('uset-sales-list').innerHTML = sales.length === 0
         ? '<p style="color:var(--muted); margin:4px 0;">登録された特売日はありません</p>'
         : sales.map((s, idx) => {
-            const cond = s.type === 'dow' ? `毎週${(s.values || []).map((v) => dowNames[v] ?? v).join('・')}曜` : `毎月${(s.values || []).join('・')}日`;
+            const cond = s.type === 'dow'
+              ? `毎週${(s.values || []).map((v) => dowNames[v] ?? v).join('・')}曜`
+              : `毎月${(s.values || []).join('・')}日`;
             return `
               <div class="line-row" style="padding:5px 0;">
                 <span><strong>${esc(s.store)}</strong>（${esc(cond)}）: ${esc(s.label)}</span>
@@ -4747,6 +4742,7 @@
       const store = document.getElementById('uqp-store').value.trim() || label;
       const amount = Math.round(Number(document.getElementById('uqp-amount').value) || 0);
       if (!label || amount <= 0) return showToast('ボタン名と金額を入力してください');
+      if (!Array.isArray(userSettingsDraft.quickPresets)) userSettingsDraft.quickPresets = [];
       userSettingsDraft.quickPresets.push({
         id: `qp_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         label, store,
@@ -4759,6 +4755,59 @@
       document.getElementById('uqp-store').value = '';
       document.getElementById('uqp-amount').value = '';
       renderUserShortcutsEditors();
+      showToast('プリセットを追加しました（上部の「保存」ボタンで確定します）');
+    }
+
+    async function addUserRecurringRule() {
+      const title = document.getElementById('urec-title').value.trim();
+      const amount = Number(document.getElementById('urec-amount').value);
+      const dayRaw = Math.round(Number(document.getElementById('urec-day').value));
+      if (!title || !amount) return showToast('項目名と月額を入力してください');
+      if (!Number.isInteger(dayRaw) || dayRaw < 1 || dayRaw > 31) {
+        return showToast('計上日は1〜31の間で指定してください');
+      }
+      const res = await apiFetch('/api/recurring', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title,
+          amount,
+          dayOfMonth: dayRaw,
+          payer: document.getElementById('urec-payer').value,
+          paymentMethod: document.getElementById('urec-pay').value
+        })
+      });
+      if (!res.ok) return showToast('固定費の追加に失敗しました');
+      document.getElementById('urec-title').value = '';
+      document.getElementById('urec-amount').value = '';
+      await loadAllData();
+      renderUserShortcutsEditors();
+      showToast(`毎月${dayRaw}日の固定費を追加しました`);
+    }
+
+    async function toggleUserRecurring(id, active) {
+      await apiFetch(`/api/recurring/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active })
+      });
+      await loadAllData();
+      renderUserShortcutsEditors();
+    }
+
+    async function deleteUserRecurring(id) {
+      if (!confirm('この固定費を削除しますか？')) return;
+      await apiFetch(`/api/recurring/${id}`, { method: 'DELETE' });
+      await loadAllData();
+      renderUserShortcutsEditors();
+      showToast('固定費を削除しました');
+    }
+
+    async function runUserRecurringNow() {
+      const res = await apiFetch('/api/recurring/run', { method: 'POST' });
+      const json = await res.json();
+      showToast(`${json.count}件の固定費を今月分に計上しました`);
+      await loadAllData();
     }
 
     function toggleUserSaleValueInputs() {
@@ -4772,13 +4821,18 @@
       const label = document.getElementById('usale-label').value.trim() || '特売デー';
       const type = document.getElementById('usale-type').value;
       if (!store) return showToast('店舗名を入力してください');
+
       let values = [];
       if (type === 'dow') {
         values = [Number(document.getElementById('usale-dow-val').value)];
       } else {
-        values = document.getElementById('usale-dom-vals').value.split(/[,\s、]+/).map((n) => Math.min(31, Math.max(1, Number(n)))).filter((n) => !isNaN(n) && n >= 1);
+        values = document.getElementById('usale-dom-vals').value
+          .split(/[,\s、]+/)
+          .map((n) => Math.min(31, Math.max(1, Number(n))))
+          .filter((n) => !isNaN(n) && n >= 1);
         if (values.length === 0) return showToast('1〜31の日付を入力してください');
       }
+      if (!Array.isArray(userSettingsDraft.storeSales)) userSettingsDraft.storeSales = [];
       userSettingsDraft.storeSales.push({ id: `sale_${Date.now()}`, store, type, values, label });
       document.getElementById('usale-store').value = '';
       document.getElementById('usale-label').value = '';
@@ -4790,12 +4844,16 @@
       const title = document.getElementById('utpl-title').value.trim();
       const rawItems = document.getElementById('utpl-items').value.trim();
       if (!title || !rawItems) return showToast('セット名と商品リストを入力してください');
+
       const items = rawItems.split(/[,\n、]+/).map((part) => {
         const clean = part.trim();
         const m = clean.match(/^(.+?)[×x*]\s*(\d+)$/i);
-        return m ? { name: m[1].trim(), qty: Math.max(1, Number(m[2]) || 1) } : { name: clean, qty: 1 };
+        if (m) return { name: m[1].trim(), qty: Math.max(1, Number(m[2]) || 1) };
+        return { name: clean, qty: 1 };
       }).filter((it) => it.name);
+
       if (items.length === 0) return showToast('商品を1つ以上入力してください');
+      if (!Array.isArray(userSettingsDraft.shoppingTemplates)) userSettingsDraft.shoppingTemplates = [];
       userSettingsDraft.shoppingTemplates.push({ id: `tpl_${Date.now()}`, title, items });
       document.getElementById('utpl-title').value = '';
       document.getElementById('utpl-items').value = '';
@@ -4829,6 +4887,8 @@
       });
       if (!res.ok) return showToast('ユーザー設定の保存に失敗しました');
       await loadSettings();
+      renderQuickPresets();
+      renderAll();
       showToast('ユーザー個別設定を保存しました');
     }
 
@@ -4865,7 +4925,7 @@
       showToast('Web Push通知を有効にしました');
     }
 
-    // --- 管理画面 ---
+    // --- システム管理画面 ---
     async function openAdminModal() {
       document.getElementById('admin-modal').classList.add('open');
       document.getElementById('admin-lock-msg').textContent = '';
@@ -4926,15 +4986,14 @@
     }
 
     function switchAdminTab(name) {
-      document.querySelectorAll('.admin-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.atab === name));
-      document.querySelectorAll('.admin-pane').forEach((p) => p.classList.toggle('active', p.id === `apane-${name}`));
+      document.querySelectorAll('#admin-modal .admin-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.atab === name));
+      document.querySelectorAll('#admin-modal .admin-pane').forEach((p) => p.classList.toggle('active', p.id === `apane-${name}`));
       if (name === 'audit') loadAuditLogs();
     }
 
     async function loadAdminDetails() {
-      const [sRes, rRes, bRes] = await Promise.all([
+      const [sRes, bRes] = await Promise.all([
         apiFetch('/api/admin/settings'),
-        apiFetch('/api/recurring'),
         apiFetch('/api/barcodes')
       ]);
       if (!sRes.ok) {
@@ -4944,7 +5003,6 @@
         return;
       }
       adminDraft = await sRes.json();
-      recurringList = rRes.ok ? await rRes.json() : [];
       barcodeMasterList = bRes.ok ? await bRes.json() : [];
 
       document.getElementById('admin-lock-box').style.display = 'none';
@@ -4978,10 +5036,11 @@
       showToast('監査ログを消去しました');
     }
 
+    // --- ユーザーアカウント管理（全ユーザーの名前・PW変更・追加・切替・削除） ---
     function renderUsersEditor() {
       const el = document.getElementById('adm-users-list');
       if (!el || !adminDraft) return;
-      const users = adminDraft.users || [];
+      const users = adminDraft.users || [{ id: 'default', name: 'メインユーザー', password: '' }];
 
       el.innerHTML = users.map((u, idx) => {
         const isCurrent = u.id === activeUserId;
@@ -4993,7 +5052,7 @@
               ${isCurrent ? '<span class="badge badge-ok">表示中</span>' : ''}
             </div>
             <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap;">
-              <input type="text" class="user-pw-edit" data-idx="${idx}" value="${esc(u.password || '')}" placeholder="個別ログインPW（4文字以上）" style="width:150px; padding:4px 8px; font-size:0.8rem;" />
+              <input type="text" class="user-pw-edit" data-idx="${idx}" value="${esc(u.password || '')}" placeholder="ログインPW（4文字以上）" style="width:140px; padding:4px 8px; font-size:0.8rem;" />
               ${!isCurrent ? `<button type="button" class="btn btn-outline btn-sm" onclick="switchActiveUser('${esc(u.id)}'); renderUsersEditor();">切替</button>` : ''}
               ${u.id !== 'default' ? `<button type="button" class="btn btn-danger btn-sm" onclick="removeAppUser(${idx})">削除</button>` : ''}
             </div>
@@ -5023,7 +5082,7 @@
       const pw = pwEl.value.trim();
 
       if (!name) return showToast('アカウント名を入力してください');
-      if (pw.length < 4) return showToast('パスワードは4文字以上で必須入力です');
+      if (!pw || pw.length < 4) return showToast('パスワードは4文字以上で必須入力です');
 
       if (!Array.isArray(adminDraft.users)) adminDraft.users = [];
       if (adminDraft.users.some((u) => u.name.toLowerCase() === name.toLowerCase())) {
@@ -5052,18 +5111,16 @@
     function renderSortableTagList(containerId, key) {
       const container = document.getElementById(containerId);
       const list = adminDraft?.[key] || [];
-      container.innerHTML = list
-        .map((val, idx) => `
-          <span class="tag-chip" data-idx="${idx}">
-            <span class="grip" aria-hidden="true">⋮⋮</span>
-            <span>${esc(val)}</span>
-            <button type="button" class="del-btn" title="削除" onclick="removeMasterTag('${key}', ${idx})">×</button>
-          </span>`)
-        .join('');
-      attachGenericPointerSort(container, () => adminDraft[key], renderAdminForm);
+      container.innerHTML = list.map((val, idx) => `
+        <span class="tag-chip" data-idx="${idx}">
+          <span class="grip" aria-hidden="true">⋮⋮</span>
+          <span>${esc(val)}</span>
+          <button type="button" class="del-btn" title="削除" onclick="removeMasterTag('${key}', ${idx})">×</button>
+        </span>`).join('');
+      attachPointerSortToObj(container, adminDraft, key, renderAdminForm);
     }
 
-    function attachGenericPointerSort(container, getListFn, onReordered) {
+    function attachPointerSortToObj(container, targetObj, key, rerenderFn) {
       let dragIdx = null;
       let overIdx = null;
 
@@ -5081,12 +5138,18 @@
           chip.style.visibility = 'hidden';
           const elUnder = document.elementFromPoint(e.clientX, e.clientY);
           chip.style.visibility = '';
+
           const targetChip = elUnder?.closest('.tag-chip');
           container.querySelectorAll('.tag-chip').forEach((c) => c.classList.remove('drag-over'));
+
           if (targetChip && container.contains(targetChip)) {
             const idx = Number(targetChip.dataset.idx);
-            overIdx = idx;
-            if (idx !== dragIdx) targetChip.classList.add('drag-over');
+            if (idx !== dragIdx) {
+              overIdx = idx;
+              targetChip.classList.add('drag-over');
+            } else {
+              overIdx = dragIdx;
+            }
           }
         });
 
@@ -5096,12 +5159,13 @@
           const to = overIdx;
           dragIdx = null;
           overIdx = null;
+
           container.querySelectorAll('.tag-chip').forEach((c) => c.classList.remove('is-dragging', 'drag-over'));
-          const list = getListFn();
-          if (to !== null && from !== to && Array.isArray(list)) {
+          if (to !== null && from !== to && targetObj && Array.isArray(targetObj[key])) {
+            const list = targetObj[key];
             const [moved] = list.splice(from, 1);
             list.splice(to, 0, moved);
-            onReordered();
+            rerenderFn();
           }
         };
 
@@ -5112,34 +5176,11 @@
 
     function renderAdminForm() {
       if (!adminDraft) return;
-      document.getElementById('adm-monthly-budget').value = adminDraft.monthlyBudget ?? 50000;
-      document.getElementById('adm-warn-days').value = adminDraft.expiryWarnDays ?? 3;
-      document.getElementById('adm-def-tax').value = adminDraft.defaultTaxType || '内税';
-
-      const payers = adminDraft.payers || ['自分'];
-      document.getElementById('adm-def-payer').innerHTML = payers
-        .map((p) => `<option value="${esc(p)}" ${adminDraft.defaultPayer === p ? 'selected' : ''}>${esc(p)}</option>`).join('');
-      document.getElementById('adm-def-payment').innerHTML = (adminDraft.paymentMethods || [])
-        .map((p) => `<option value="${esc(p)}" ${adminDraft.defaultPayment === p ? 'selected' : ''}>${esc(p)}</option>`).join('');
-
       renderUsersEditor();
       renderSortableTagList('adm-cat-tags', 'categories');
       renderSortableTagList('adm-pay-tags', 'paymentMethods');
 
-      document.getElementById('rec-payer').innerHTML = payers.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
-      document.getElementById('rec-pay').innerHTML = (adminDraft.paymentMethods || []).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
       document.getElementById('jan-add-cat').innerHTML = (adminDraft.categories || []).map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
-
-      document.getElementById('adm-recurring-list').innerHTML = recurringList.length === 0
-        ? '<p style="color:var(--muted); margin:4px 0;">登録された固定費はありません</p>'
-        : recurringList.map((r) => `
-            <div class="line-row" style="padding:5px 0;">
-              <span>毎月${r.day_of_month}日: <strong>${esc(r.title)}</strong> ${yen(r.amount)} (${esc(r.payer)})</span>
-              <div style="display:flex; gap:4px;">
-                <button type="button" class="btn btn-outline btn-sm" onclick="toggleRecurring('${r.id}', ${!r.active})">${r.active ? '有効中' : '停止中'}</button>
-                <button type="button" class="btn btn-danger btn-sm" onclick="deleteRecurring('${r.id}')">削除</button>
-              </div>
-            </div>`).join('');
 
       document.getElementById('adm-barcode-list').innerHTML = barcodeMasterList.length === 0
         ? '<p style="color:var(--muted); margin:4px 0;">学習済みJANコードはまだありません</p>'
@@ -5210,18 +5251,19 @@
     async function saveManualBarcode() {
       const janCode = document.getElementById('jan-add-code').value.trim();
       const name = document.getElementById('jan-add-name').value.trim();
-      const unitPrice = Math.max(0, Number(document.getElementById('jan-add-price').value) || 0);
+      const unitPrice = Number(document.getElementById('jan-add-price').value) || 0;
       const category = document.getElementById('jan-add-cat').value;
       const storage = document.getElementById('jan-add-stor').value;
-      const daysRaw = document.getElementById('jan-add-days').value.trim();
-      const shelfDays = daysRaw === '' ? null : Math.max(0, Number(daysRaw));
-
+      const shelfRaw = document.getElementById('jan-add-days').value.trim();
       if (!janCode || !name) return showToast('JANコードと商品名を入力してください');
 
       const res = await apiFetch('/api/barcodes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ janCode, name, unitPrice, category, storage, shelfDays })
+        body: JSON.stringify({
+          janCode, name, unitPrice, category, storage,
+          shelfDays: shelfRaw === '' ? null : Number(shelfRaw)
+        })
       });
       if (!res.ok) return showToast('JANコードの登録に失敗しました');
       document.getElementById('jan-add-code').value = '';
@@ -5230,33 +5272,6 @@
       document.getElementById('jan-add-days').value = '';
       await loadAdminDetails();
       showToast(`JAN(${janCode})「${name}」を登録しました`);
-    }
-
-    async function addRecurringRule() {
-      const title = document.getElementById('rec-title').value.trim();
-      const amount = Number(document.getElementById('rec-amount').value);
-      const dayRaw = Math.round(Number(document.getElementById('rec-day').value));
-      if (!title || !amount) return showToast('項目名と月額を入力してください');
-      if (!Number.isInteger(dayRaw) || dayRaw < 1 || dayRaw > 31) {
-        return showToast('計上日は1〜31の間で指定してください');
-      }
-
-      const res = await apiFetch('/api/recurring', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title,
-          amount,
-          dayOfMonth: dayRaw,
-          payer: document.getElementById('rec-payer').value,
-          paymentMethod: document.getElementById('rec-pay').value
-        })
-      });
-      if (!res.ok) return showToast('固定費の追加に失敗しました');
-      document.getElementById('rec-title').value = '';
-      document.getElementById('rec-amount').value = '';
-      await loadAdminDetails();
-      showToast(`毎月${dayRaw}日の固定費を追加しました`);
     }
 
     function addMasterTag(key, inputId) {
@@ -5277,7 +5292,7 @@
     async function saveAdminSettings() {
       if (!adminDraft) return;
       for (const u of adminDraft.users || []) {
-        if (!u.name || !u.name.trim()) return showToast('空欄のアカウント名があります');
+        if (!u.name || !u.name.trim()) return showToast('アカウント名が空のユーザーがあります');
         if (!u.password || u.password.trim().length < 4) {
           return showToast(`ユーザー「${u.name}」のパスワードは4文字以上で入力してください`);
         }
@@ -5285,13 +5300,8 @@
 
       const payload = {
         users: adminDraft.users,
-        monthlyBudget: Math.max(0, Number(document.getElementById('adm-monthly-budget').value) || 0),
-        defaultPayer: document.getElementById('adm-def-payer').value,
         categories: adminDraft.categories,
         paymentMethods: adminDraft.paymentMethods,
-        defaultPayment: document.getElementById('adm-def-payment').value,
-        defaultTaxType: document.getElementById('adm-def-tax').value,
-        expiryWarnDays: Number(document.getElementById('adm-warn-days').value) || 3,
         ocrEngine: document.getElementById('adm-ocr-engine').value,
         ocrMaxSide: Number(document.getElementById('adm-ocr-maxside').value) || 1260,
         ocrAutoRun: document.getElementById('adm-ocr-autorun').checked,
@@ -5305,33 +5315,12 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      const json = await res.json().catch(() => ({}));
+      const json = await res.json();
       if (!res.ok) return showToast(json.error || '設定の保存に失敗しました');
       await loadSettings();
       await loadAdminDetails();
       renderAll();
-      showToast('設定を保存しました');
-    }
-
-    async function toggleRecurring(id, active) {
-      await apiFetch(`/api/recurring/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ active })
-      });
-      await loadAdminDetails();
-    }
-
-    async function deleteRecurring(id) {
-      await apiFetch(`/api/recurring/${id}`, { method: 'DELETE' });
-      await loadAdminDetails();
-    }
-
-    async function runRecurringNow() {
-      const res = await apiFetch('/api/admin/recurring/run', { method: 'POST' });
-      const json = await res.json();
-      showToast(`${json.count}件の固定費を今月分に計上しました`);
-      await loadAllData();
+      showToast('システム設定を保存しました');
     }
 
     async function deleteBarcode(code) {
@@ -5552,10 +5541,20 @@
     async function resetAllData() {
       if (!confirm('選択中ユーザーの全レシート・全収入データを削除します。よろしいですか？')) return;
       const res = await apiFetch('/api/receipts', { method: 'DELETE' });
-      if (res.ok) showToast('全データを削除しました');
+      if (res.ok) {
+        await loadAllData();
+        showToast('全データを削除しました');
+      } else {
+        showToast('データの削除に失敗しました');
+      }
     }
 
-    initApp();
+    window.addEventListener('DOMContentLoaded', () => {
+      initApp().catch((err) => {
+        console.error('[InitApp Error]', err);
+        showToast('初期化中にエラーが発生しました');
+      });
+    });
   </script>
 </body>
 </html>

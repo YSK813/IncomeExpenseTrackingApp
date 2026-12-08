@@ -806,7 +806,6 @@ app.get('/api/settings', requireAuth, (req, res) => {
   res.json(getPublicSettings(req));
 });
 
-// ログイン中のユーザー自身の設定を保存（クレカ引落日・予算・マスタ・特売日など）
 app.post('/api/user-settings', requireAuth, (req, res) => {
   const userId = resolveUserId(req);
   const body = req.body || {};
@@ -861,7 +860,6 @@ app.get('/api/admin/settings', requireAdmin, (req, res) => {
 
   res.json({
     ...getPublicSettings(req),
-    // 管理画面では各ユーザーのパスワードを保持・編集できるようにする
     users: getUsersList(),
     requireAppAuth: Boolean(s.requireAppAuth),
     adminUsername: String(s.adminUsername || ENV_ADMIN_USERNAME),
@@ -1167,14 +1165,14 @@ app.delete('/api/barcodes/:code', requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
-// --- 固定費（定期支出）API ＆ 自動計上（ユーザー別） ---
+// --- 固定費（定期支出）API ＆ 自動計上（ユーザー別・本人が設定可能） ---
 app.get('/api/recurring', requireAuth, (req, res) => {
   const userId = resolveUserId(req);
   const rows = db.prepare('SELECT * FROM recurring_expenses WHERE user_id = ? ORDER BY day_of_month ASC').all(userId);
   res.json(rows.map((r) => ({ ...r, active: Boolean(r.active) })));
 });
 
-app.post('/api/recurring', requireAdmin, (req, res) => {
+app.post('/api/recurring', requireAuth, (req, res) => {
   const userId = resolveUserId(req);
   const { title, store, amount, dayOfMonth = 1, payer = '自分', paymentMethod = 'クレジットカード', category = '固定費・サブスク' } = req.body || {};
   if (!title || !amount) return res.status(400).json({ error: '項目名と金額は必須です' });
@@ -1189,7 +1187,7 @@ app.post('/api/recurring', requireAdmin, (req, res) => {
   res.status(201).json({ id });
 });
 
-app.patch('/api/recurring/:id', requireAdmin, (req, res) => {
+app.patch('/api/recurring/:id', requireAuth, (req, res) => {
   const userId = resolveUserId(req);
   const { active } = req.body || {};
   if (typeof active === 'boolean') {
@@ -1199,21 +1197,23 @@ app.patch('/api/recurring/:id', requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
-app.delete('/api/recurring/:id', requireAdmin, (req, res) => {
+app.delete('/api/recurring/:id', requireAuth, (req, res) => {
   const userId = resolveUserId(req);
   db.prepare('DELETE FROM recurring_expenses WHERE id = ? AND user_id = ?').run(req.params.id, userId);
   broadcastUpdate('recurring', userId);
   res.json({ ok: true });
 });
 
-function processRecurringExpenses(forceNow = false) {
+function processRecurringExpenses(forceNow = false, targetUserId = null) {
   const today = getTodayJST();
   const ym = today.slice(0, 7);
   const [yNum, mNum] = ym.split('-').map(Number);
   const lastDayOfMonth = new Date(Date.UTC(yNum, mNum, 0)).getUTCDate();
   const currentDay = Number(today.slice(8, 10));
 
-  const rules = db.prepare('SELECT * FROM recurring_expenses WHERE active = 1').all();
+  const rules = targetUserId
+    ? db.prepare('SELECT * FROM recurring_expenses WHERE active = 1 AND user_id = ?').all(targetUserId)
+    : db.prepare('SELECT * FROM recurring_expenses WHERE active = 1').all();
   let postedCount = 0;
 
   for (const r of rules) {
@@ -1260,14 +1260,15 @@ function processRecurringExpenses(forceNow = false) {
   }
 
   if (postedCount > 0) {
-    broadcastUpdate('all');
+    broadcastUpdate('all', targetUserId);
   }
   return postedCount;
 }
 
-app.post('/api/admin/recurring/run', requireAdmin, (req, res) => {
-  const count = processRecurringExpenses(true);
-  writeAuditLog(req, 'RECURRING_RUN', `手動反映 ${count}件`);
+app.post('/api/recurring/run', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  const count = processRecurringExpenses(true, userId);
+  writeAuditLog(req, 'RECURRING_RUN', `[${userId}] 手動反映 ${count}件`);
   res.json({ ok: true, count });
 });
 
@@ -1295,7 +1296,6 @@ function getAllReceipts(userId = 'default') {
   const receiptRows = db.prepare('SELECT * FROM receipts WHERE user_id = ? ORDER BY date DESC, created_at DESC').all(userId);
   if (receiptRows.length === 0) return [];
 
-  // 該当ユーザーのレシートに紐づく items のみを取得（O4最適化）
   const itemRows = db.prepare(`
     SELECT i.* FROM items i
     INNER JOIN receipts r ON i.receipt_id = r.id
@@ -1371,7 +1371,6 @@ function replenishStockByName(itemName, userId = 'default') {
   db.prepare("UPDATE stock_items SET level = 'full', updated_at = CURRENT_TIMESTAMP WHERE name = ? AND user_id = ? AND level != 'full'").run(clean, userId);
 }
 
-// 共通化された明細保存ヘルパー（O7最適化）
 function saveReceiptItems(receiptId, buyDate, items, userId) {
   const stmtItem = db.prepare(`
     INSERT INTO items (id, receipt_id, jan_code, name, unit_price, qty, remaining_qty, tax_mode, discount_val, discount_type, category, storage, expiry_date, status)
