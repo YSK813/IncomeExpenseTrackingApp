@@ -215,6 +215,19 @@ ensureColumns('incomes', [['user_id', "TEXT DEFAULT 'default'"]]);
 ensureColumns('stock_items', [['user_id', "TEXT DEFAULT 'default'"]]);
 ensureColumns('savings_goals', [['user_id', "TEXT DEFAULT 'default'"]]);
 ensureColumns('recurring_expenses', [['user_id', "TEXT DEFAULT 'default'"]]);
+ensureColumns('push_subscriptions', [['user_id', "TEXT DEFAULT 'default'"]]);
+ensureColumns('user_settings', [['value_json', "TEXT DEFAULT '{}'"]]);
+
+// 旧カラム settings_json が存在する場合は value_json へデータを自動移行する
+const userSettingsCols = new Set(db.prepare('PRAGMA table_info(user_settings)').all().map((c) => c.name));
+if (userSettingsCols.has('settings_json')) {
+  db.exec(`
+    UPDATE user_settings
+    SET value_json = settings_json
+    WHERE (value_json IS NULL OR value_json = '' OR value_json = '{}')
+      AND settings_json IS NOT NULL AND settings_json != ''
+  `);
+}
 
 ['receipts', 'incomes', 'shopping_list', 'stock_items', 'savings_goals', 'recurring_expenses'].forEach((tbl) => {
   db.exec(`UPDATE ${tbl} SET user_id = 'default' WHERE user_id IS NULL OR user_id = ''`);

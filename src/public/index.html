@@ -1236,9 +1236,9 @@
 
           <div class="admin-tabs">
             <button type="button" class="active" data-utab="cards" onclick="switchUserSettingsSubTab('cards')">💳 カード引落設定</button>
-            <button type="button" data-utab="budget" onclick="switchUserSettingsSubTab('budget')">💰 予算・初期値・通知</button>
+            <button type="button" data-utab="budget" onclick="switchUserSettingsSubTab('budget')">💰 予算・初期値</button>
             <button type="button" data-utab="masters" onclick="switchUserSettingsSubTab('masters')">🏷️ 項目マスタ</button>
-            <button type="button" data-utab="shortcuts" onclick="switchUserSettingsSubTab('shortcuts')">⚡ 定型・固定費・特売・セット</button>
+            <button type="button" data-utab="shortcuts" onclick="switchUserSettingsSubTab('shortcuts')">⚡ 定型支出・固定費・特売・セット</button>
             <button type="button" data-utab="account" onclick="switchUserSettingsSubTab('account')">👤 アカウント・PW変更</button>
           </div>
 
@@ -1417,11 +1417,11 @@
               </div>
               <div class="grid-2" style="margin-bottom:10px;">
                 <div>
-                  <label for="uset-cur-pw">現在のパスワード（PW変更時は必須）</label>
-                  <input type="password" id="uset-cur-pw" placeholder="現在のパスワード" autocomplete="current-password" />
+                  <label for="uset-cur-pw">現在のパスワード（変更確認用）</label>
+                  <input type="password" id="uset-cur-pw" placeholder="現在のパスワードを入力" autocomplete="current-password" />
                 </div>
                 <div>
-                  <label for="uset-new-pw">新しいパスワード（変更する場合のみ・4文字以上）</label>
+                  <label for="uset-new-pw">新しいパスワード（変更時のみ・4文字以上）</label>
                   <input type="password" id="uset-new-pw" placeholder="新しいパスワード" autocomplete="new-password" />
                 </div>
               </div>
@@ -2550,7 +2550,7 @@
         <div class="stat-card" style="cursor:pointer;" onclick="switchTab('stats')">
           <div class="label">次回引落・今月固定費</div>
           <div class="val" style="color:#7c3aed">${yen(totalScheduledOutflow)}</div>
-          <div style="font-size:0.73rem; color:var(--muted);">カード${yen(nextBillTotal)} / 固定${yen(upcomingFixed.total)}</div>
+          <div style="font-size:0.73rem; color:var(--muted);">引落${yen(nextBillTotal)} / 固定${yen(upcomingFixed.total)}</div>
         </div>
       `;
 
@@ -3474,7 +3474,7 @@
       showToast(`「${matched.store}」(${matched.date}) の買い物を呼び出しました`);
     }
 
-    function changeMonth(delta) {
+    async function deleteReceipt(id) {
       if (periodMode === 'year') {
         const [y, m] = selectedMonth.split('-').map(Number);
         selectedMonth = `${y + delta}-${String(m).padStart(2, '0')}`;
@@ -4670,7 +4670,6 @@
       document.getElementById('uset-monthly-budget').value = userSettingsDraft.monthlyBudget ?? 50000;
       document.getElementById('uset-warn-days').value = userSettingsDraft.expiryWarnDays ?? 3;
       document.getElementById('uset-def-tax').value = userSettingsDraft.defaultTaxType || '内税';
-      document.getElementById('uset-enable-notify').checked = userSettingsDraft.enableExpiryNotify !== false;
       document.getElementById('uset-account-name').value = u ? u.name : '';
       document.getElementById('uset-cur-pw').value = '';
       document.getElementById('uset-new-pw').value = '';
@@ -5006,7 +5005,7 @@
         shoppingTemplates: userSettingsDraft.shoppingTemplates || []
       };
 
-      const res = await apiFetch('/api/user-settings', {
+      const res = await apiFetch('/api/user/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
