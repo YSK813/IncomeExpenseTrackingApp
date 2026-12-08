@@ -171,9 +171,6 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_items_receipt ON items(receipt_id);
   CREATE INDEX IF NOT EXISTS idx_items_expiry ON items(expiry_date);
   CREATE INDEX IF NOT EXISTS idx_incomes_date ON incomes(date);
-  CREATE INDEX IF NOT EXISTS idx_receipts_user ON receipts(user_id);
-  CREATE INDEX IF NOT EXISTS idx_incomes_user ON incomes(user_id);
-  CREATE INDEX IF NOT EXISTS idx_shopping_user ON shopping_list(user_id);
 `);
 
 // 既存DBテーブルへ不足カラムを安全に追加するマイグレーション関数
@@ -215,10 +212,16 @@ ensureColumns('stock_items', [['user_id', "TEXT DEFAULT 'default'"]]);
 ensureColumns('savings_goals', [['user_id', "TEXT DEFAULT 'default'"]]);
 ensureColumns('recurring_expenses', [['user_id', "TEXT DEFAULT 'default'"]]);
 
-// 既存レコードの user_id を 'default' に正規化
+// 既存レコードの user_id を 'default' に正規化（インデックス作成前に実行）
 ['receipts', 'incomes', 'shopping_list', 'stock_items', 'savings_goals', 'recurring_expenses'].forEach((tbl) => {
   db.exec(`UPDATE ${tbl} SET user_id = 'default' WHERE user_id IS NULL OR user_id = ''`);
 });
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_receipts_user ON receipts(user_id);
+  CREATE INDEX IF NOT EXISTS idx_incomes_user ON incomes(user_id);
+  CREATE INDEX IF NOT EXISTS idx_shopping_user ON shopping_list(user_id);
+`);
 
 // --- 日時・IP・監査ログ・ブルートフォース対策 ---
 function getNowJSTStr() {
