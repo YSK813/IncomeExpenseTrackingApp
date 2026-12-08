@@ -4,11 +4,11 @@ const { createWorker } = require('tesseract.js');
 
 const CATEGORIES = [
   '生鮮・精肉・鮮魚', '野菜・果物', '乳製品・卵', '加工食品・冷凍',
-  '飲料・酒', 'パン・穀物', 'お菓子・デザート', '調味料', '日用品', 'その他'
+  '飲料・酒', 'パン・穀物', 'お菓子・デザート', '調味料', '日用品', '固定費・サブスク', 'その他'
 ];
 const STORAGES = ['冷蔵', '冷凍', '常温'];
 const PAYMENT_METHODS = [
-  '現金', 'クレジットカード', 'PayPay・QR決済', '電子マネー・交通系IC', 'デビットカード', 'ポイント・商品券', 'その他'
+  '現金', 'クレジットカード', 'PayPay・QR決済', '電子マネー・交通系IC', 'デビットカード', 'ポイント・商品券', '口座振替', 'その他'
 ];
 
 let tfProcessor = null;
@@ -16,7 +16,12 @@ let tfModel = null;
 let tfLoadedKey = null;
 let inferenceQueue = Promise.resolve();
 
-// ローカルVLM（Qwen2.5-VL等）を遅延ロードし、モデルID・デバイス変更時は再初期化する
+function enqueueInference(taskFn) {
+  const next = inferenceQueue.then(taskFn, taskFn);
+  inferenceQueue = next.catch(() => {});
+  return next;
+}
+
 async function getTransformersEngine() {
   const modelId = (process.env.LOCAL_ONNX_MODEL || 'onnx-community/Qwen2.5-VL-3B-Instruct-ONNX').trim();
   const device = (process.env.LOCAL_ONNX_DEVICE || 'cpu').trim();
@@ -93,7 +98,6 @@ async function runTransformersInference(filePath, options = {}) {
     targetH *= scale;
   }
 
-  // Qwen2.5-VL 系のパッチサイズ（28px）に合わせてサイズを整える
   const alignedW = Math.max(28, Math.round(targetW / 28) * 28);
   const alignedH = Math.max(28, Math.round(targetH / 28) * 28);
   if (image.width !== alignedW || image.height !== alignedH) {
@@ -164,9 +168,7 @@ async function runTransformersInference(filePath, options = {}) {
 }
 
 function parseWithTransformersJS(filePath, options = {}) {
-  const task = () => runTransformersInference(filePath, options);
-  inferenceQueue = inferenceQueue.then(task, task);
-  return inferenceQueue;
+  return enqueueInference(() => runTransformersInference(filePath, options));
 }
 
 // --- フォールバック用 Tesseract.js ---
@@ -276,46 +278,7 @@ async function recognizeReceipt(filePath, preferredEngine = 'auto', options = {}
   return parseWithTransformersJS(filePath, options);
 }
 
-// --- テキスト形式のクイックレシピ提案 ---
-async function suggestRecipes(ingredients = []) {
-  const cleanList = ingredients.map((s) => String(s || '').trim()).filter(Boolean);
-  if (cleanList.length === 0) {
-    throw new Error('食材を1つ以上選択してください');
-  }
-
-  if (tfModel && tfProcessor) {
-    try {
-      const prompt = `次の食材を優先的に使い切る家庭料理のレシピを3つ提案してください。
-食材: ${cleanList.join('、')}
-出力形式（簡潔に箇条書き）:
-1. 【料理名】簡単な手順と味付けのポイント（所要時間）`;
-
-      const messages = [{ role: 'user', content: [{ type: 'text', text: prompt }] }];
-      const chatText = tfProcessor.apply_chat_template(messages, { add_generation_prompt: true });
-      const inputs = await tfProcessor(chatText);
-      const generatedIds = await tfModel.generate({ ...inputs, max_new_tokens: 512, do_sample: false });
-      const promptLen = inputs.input_ids.dims.at(-1);
-      const trimmedIds = generatedIds.slice(null, [promptLen, null]);
-      const output = tfProcessor.batch_decode(trimmedIds, { skip_special_tokens: true })[0] || '';
-      if (output.trim()) {
-        return { source: 'ローカルAI (Qwen2.5-VL)', text: output.trim() };
-      }
-    } catch (e) {
-      console.warn('[Recipe AI Fallback]', e.message);
-    }
-  }
-
-  const joined = cleanList.join('・');
-  const text = [
-    `1. 【${joined}の具だくさん炒め】\n   ごま油またはサラダ油で火の通りにくい順に炒め、鶏ガラスープの素・醤油・塩こしょうで調味（約10分）`,
-    `2. 【${joined}のほっこり味噌汁 / コンソメスープ】\n   食べやすい大きさに切って出汁で煮るだけで、複数の余り食材を一度に消費可能（約12分）`,
-    `3. 【${joined}のチーズ焼き / 卵とじ丼】\n   めんつゆでさっと煮て溶き卵でとじるか、耐熱皿に入れてチーズをのせてトースターで焼く（約15分）`
-  ].join('\n\n');
-
-  return { source: 'クイック献立提案', text };
-}
-
-// --- AIによるメニュー候補（主菜・副菜＋買い足し食材抽出） ---
+// --- AIによるメニュー候補（主菜・副菜＋買い足し食材抽出・排他キュー対応） ---
 async function generateMenuCandidates(ingredients = []) {
   const cleanList = ingredients.map((s) => String(s || '').trim()).filter(Boolean);
   if (cleanList.length === 0) {
@@ -324,7 +287,8 @@ async function generateMenuCandidates(ingredients = []) {
 
   if (tfModel && tfProcessor) {
     try {
-      const prompt = `冷蔵庫にある次の食材を優先的に使い切る家庭料理のメニュー候補を3つ考え、以下のJSON形式のみを出力してください。
+      const res = await enqueueInference(async () => {
+        const prompt = `冷蔵庫にある次の食材を優先的に使い切る家庭料理のメニュー候補を3つ考え、以下のJSON形式のみを出力してください。
 食材: ${cleanList.join('、')}
 {
   "menus": [
@@ -336,20 +300,23 @@ async function generateMenuCandidates(ingredients = []) {
     }
   ]
 }`;
-      const messages = [{ role: 'user', content: [{ type: 'text', text: prompt }] }];
-      const chatText = tfProcessor.apply_chat_template(messages, { add_generation_prompt: true });
-      const inputs = await tfProcessor(chatText);
-      const generatedIds = await tfModel.generate({ ...inputs, max_new_tokens: 768, do_sample: false });
-      const promptLen = inputs.input_ids.dims.at(-1);
-      const trimmedIds = generatedIds.slice(null, [promptLen, null]);
-      const rawOutput = tfProcessor.batch_decode(trimmedIds, { skip_special_tokens: true })[0] || '';
-      const match = rawOutput.match(/\{[\s\S]*\}/);
-      if (match) {
-        const parsed = JSON.parse(match[0]);
-        if (Array.isArray(parsed.menus) && parsed.menus.length > 0) {
-          return { source: 'ローカルAI (Qwen2.5-VL)', menus: parsed.menus };
+        const messages = [{ role: 'user', content: [{ type: 'text', text: prompt }] }];
+        const chatText = tfProcessor.apply_chat_template(messages, { add_generation_prompt: true });
+        const inputs = await tfProcessor(chatText);
+        const generatedIds = await tfModel.generate({ ...inputs, max_new_tokens: 768, do_sample: false });
+        const promptLen = inputs.input_ids.dims.at(-1);
+        const trimmedIds = generatedIds.slice(null, [promptLen, null]);
+        const rawOutput = tfProcessor.batch_decode(trimmedIds, { skip_special_tokens: true })[0] || '';
+        const match = rawOutput.match(/\{[\s\S]*\}/);
+        if (match) {
+          const parsed = JSON.parse(match[0]);
+          if (Array.isArray(parsed.menus) && parsed.menus.length > 0) {
+            return { source: 'ローカルAI (Qwen2.5-VL)', menus: parsed.menus };
+          }
         }
-      }
+        return null;
+      });
+      if (res) return res;
     } catch (e) {
       console.warn('[AI Menu Fallback]', e.message);
     }
@@ -472,7 +439,6 @@ async function diagnoseHousehold({ period, mode, receipts = [], incomes = [], se
 
 module.exports = {
   recognizeReceipt,
-  suggestRecipes,
   generateMenuCandidates,
   diagnoseHousehold
 };
