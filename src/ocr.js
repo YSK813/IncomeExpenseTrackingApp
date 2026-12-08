@@ -16,6 +16,7 @@ let tfModel = null;
 let tfLoadedKey = null;
 let inferenceQueue = Promise.resolve();
 
+// ローカルVLM（Qwen2.5-VL等）を遅延ロードし、モデルID・デバイス変更時は再初期化する
 async function getTransformersEngine() {
   const modelId = (process.env.LOCAL_ONNX_MODEL || 'onnx-community/Qwen2.5-VL-3B-Instruct-ONNX').trim();
   const device = (process.env.LOCAL_ONNX_DEVICE || 'cpu').trim();
@@ -92,6 +93,7 @@ async function runTransformersInference(filePath, options = {}) {
     targetH *= scale;
   }
 
+  // Qwen2.5-VL 系のパッチサイズ（28px）に合わせてサイズを整える
   const alignedW = Math.max(28, Math.round(targetW / 28) * 28);
   const alignedH = Math.max(28, Math.round(targetH / 28) * 28);
   if (image.width !== alignedW || image.height !== alignedH) {
@@ -448,7 +450,7 @@ async function diagnoseHousehold({ period, mode, receipts = [], incomes = [], se
   }
 
   const lines = [
-    `【${mode === 'all' ? '全期間' : period} 家計診断サマリー】`,
+    `【${mode === 'all' ? '全期間' : mode === 'year' ? `${period}年` : period} 家計診断サマリー】`,
     `・総収入: ¥${totalIncome.toLocaleString()} ／ 総支出: ¥${totalExpense.toLocaleString()}（収支差額: ${balance >= 0 ? '+' : ''}¥${balance.toLocaleString()}）`,
     prevDiffText,
     mode === 'month' && budget > 0
