@@ -655,7 +655,7 @@
     }
     body.dark-mode .btn-outline:hover,
     body.dark-mode .quick-days button:hover,
-    body.dark-mode body.mode-pc nav.nav-bar button:hover {
+    body.dark-mode.mode-pc nav.nav-bar button:hover {
       background: #334155;
     }
 
@@ -775,7 +775,7 @@
       <button data-tab="entry" onclick="switchTab('entry')"><span class="nav-ico">📝</span><span>入力</span></button>
       <button data-tab="history" onclick="switchTab('history')"><span class="nav-ico">🧾</span><span>履歴・収支</span></button>
       <button data-tab="calendar" onclick="switchTab('calendar')"><span class="nav-ico">📅</span><span>カレンダー</span></button>
-      <button data-tab="expiry" onclick="switchTab('expiry')"><span class="nav-ico">⏳</span><span>賞味期限</span></button>
+      <button data-tab="expiry" onclick="switchTab('expiry')"><span class="nav-ico">⏳</span><span>期限・在庫</span></button>
       <button data-tab="shopping" onclick="switchTab('shopping')"><span class="nav-ico">🛒</span><span>買物リスト</span></button>
       <button data-tab="stats" onclick="switchTab('stats')"><span class="nav-ico">📊</span><span>統計・引落</span></button>
 
@@ -805,7 +805,7 @@
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
               <h2 style="margin:0;">⏳ 期限間近・超過の食材</h2>
-              <button type="button" class="btn btn-outline btn-sm" onclick="switchTab('expiry')">すべて見る</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="switchTab('expiry'); switchExpirySubMode('expiry')">すべて見る</button>
             </div>
             <div id="home-expiry-list"></div>
           </div>
@@ -822,6 +822,25 @@
 
         <!-- 今日の記録 -->
         <div class="card" id="home-today-records"></div>
+
+        <!-- ホーム：在庫切れ・残りわずかの常備品 ＆ 貯金目標進捗 -->
+        <div class="grid-2">
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+              <h2 style="margin:0;">📦 不足している日用品・常備品</h2>
+              <button type="button" class="btn btn-outline btn-sm" onclick="switchTab('expiry'); switchExpirySubMode('stock')">在庫管理へ</button>
+            </div>
+            <div id="home-stock-alert-list"></div>
+          </div>
+
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+              <h2 style="margin:0;">🎯 貯金目標（積立ゴール）</h2>
+              <button type="button" class="btn btn-outline btn-sm" onclick="switchTab('stats')">目標を追加・管理</button>
+            </div>
+            <div id="home-goals-list"></div>
+          </div>
+        </div>
       </section>
 
       <!-- 1. 支出（レシート）・収入 入力 -->
@@ -833,7 +852,6 @@
 
         <!-- 1A. 支出入力フォーム -->
         <div id="expense-entry-wrap">
-          <!-- 入力画面上部にもワンタップ定型支出を配置 -->
           <div class="card" style="padding:12px 16px;">
             <div style="font-size:0.8rem; font-weight:700; color:var(--muted); margin-bottom:6px;">⚡ ワンタップ定型支出（即保存）</div>
             <div id="entry-quick-presets" class="quick-preset-grid"></div>
@@ -1078,38 +1096,78 @@
         <div class="card" id="cal-day-detail"></div>
       </section>
 
-      <!-- 4. 賞味期限管理＆レシピ提案 -->
+      <!-- 4. 賞味期限 ＆ 日用品・常備品ストック在庫管理 -->
       <section id="tab-expiry" class="tab-panel">
-        <div class="card">
-          <div class="grid-2" style="margin-bottom:10px;">
-            <div>
-              <label>保管場所</label>
-              <select id="e-storage" onchange="renderExpiry()"></select>
+        <div class="entry-mode-switch" style="margin-bottom:12px;">
+          <button type="button" id="btn-sub-expiry" class="active expense" onclick="switchExpirySubMode('expiry')">⏳ 賞味期限管理</button>
+          <button type="button" id="btn-sub-stock" class="income" onclick="switchExpirySubMode('stock')">📦 常備品・日用品ストック</button>
+        </div>
+
+        <!-- 4A. 賞味期限サブパネル -->
+        <div id="subpanel-expiry">
+          <div class="card">
+            <div class="grid-2" style="margin-bottom:10px;">
+              <div>
+                <label>保管場所</label>
+                <select id="e-storage" onchange="renderExpiry()"></select>
+              </div>
+              <div>
+                <label>表示ステータス</label>
+                <select id="e-status" onchange="renderExpiry()">
+                  <option value="active">未消費のみ</option>
+                  <option value="all">すべて表示</option>
+                  <option value="consumed">消費済み</option>
+                  <option value="wasted">廃棄済み</option>
+                </select>
+              </div>
             </div>
-            <div>
-              <label>表示ステータス</label>
-              <select id="e-status" onchange="renderExpiry()">
-                <option value="active">未消費のみ</option>
-                <option value="all">すべて表示</option>
-                <option value="consumed">消費済み</option>
-                <option value="wasted">廃棄済み</option>
+
+            <div class="sub-panel" style="margin-bottom:0;">
+              <div class="sub-panel-title">
+                <span>使い切りレシピ検索・AI提案（下の食材をチェック）</span>
+              </div>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary btn-sm" onclick="requestRecipeSuggestion()">AIで使い切り献立を提案</button>
+                <button type="button" class="btn btn-outline btn-sm" onclick="openExternalRecipeSearch('cookpad')">クックパッドで検索</button>
+                <button type="button" class="btn btn-outline btn-sm" onclick="openExternalRecipeSearch('google')">Googleでレシピ検索</button>
+              </div>
+              <div id="recipe-result-box" style="display:none; margin-top:10px; background:#fff; border:1px solid var(--border); border-radius:6px; padding:10px; font-size:0.86rem; white-space:pre-wrap;"></div>
+            </div>
+          </div>
+          <div class="card" id="expiry-list"></div>
+        </div>
+
+        <!-- 4B. 日用品・常備品ストック在庫サブパネル -->
+        <div id="subpanel-stock" style="display:none;">
+          <div class="card">
+            <h2>日用品・常備品をストック登録</h2>
+            <div class="grid-2" style="margin-bottom:8px;">
+              <input type="text" id="stk-name" list="item-list" placeholder="商品名（例: トイレットペーパー、洗濯洗剤、お米）" />
+              <input type="text" id="stk-note" placeholder="メモ（例: 2倍巻き、詰め替え用）" />
+            </div>
+            <div class="grid-3">
+              <select id="stk-cat"></select>
+              <select id="stk-level">
+                <option value="full">残量: 十分あり</option>
+                <option value="low">残量: 残りわずか</option>
+                <option value="empty">残量: 在庫切れ</option>
               </select>
+              <button type="button" class="btn btn-primary" onclick="addStockItem()">ストックに追加</button>
             </div>
           </div>
 
-          <div class="sub-panel" style="margin-bottom:0;">
-            <div class="sub-panel-title">
-              <span>使い切りレシピ検索・AI提案（下の食材をチェック）</span>
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+              <h2 style="margin:0;">常備品ストック一覧（レシート登録時に同名商品は自動補充）</h2>
+              <select id="stk-filter" style="width:auto;" onchange="renderStocks()">
+                <option value="all">すべて表示</option>
+                <option value="shortage">不足のみ（残りわずか・在庫切れ）</option>
+                <option value="full">十分ありのみ</option>
+              </select>
             </div>
-            <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button type="button" class="btn btn-primary btn-sm" onclick="requestRecipeSuggestion()">AIで使い切り献立を提案</button>
-              <button type="button" class="btn btn-outline btn-sm" onclick="openExternalRecipeSearch('cookpad')">クックパッドで検索</button>
-              <button type="button" class="btn btn-outline btn-sm" onclick="openExternalRecipeSearch('google')">Googleでレシピ検索</button>
-            </div>
-            <div id="recipe-result-box" style="display:none; margin-top:10px; background:#fff; border:1px solid var(--border); border-radius:6px; padding:10px; font-size:0.86rem; white-space:pre-wrap;"></div>
+            <div id="stock-list"></div>
           </div>
         </div>
-        <div class="card" id="expiry-list"></div>
       </section>
 
       <!-- 5. 買い物リスト -->
@@ -1146,10 +1204,22 @@
         </div>
       </section>
 
-      <!-- 6. 統計・引き落とし予定・廃棄ランキング・底値 -->
+      <!-- 6. 統計・引き落とし予定・貯金目標・廃棄ランキング・底値 -->
       <section id="tab-stats" class="tab-panel">
         <div class="summary-grid" id="stats-summary"></div>
         <div class="card" id="stats-card-bills"></div>
+
+        <!-- 貯金目標（ウィッシュリスト・積立ゴール）トラッカー -->
+        <div class="card">
+          <h2 style="margin-bottom:10px;">🎯 貯金目標（ウィッシュリスト・積立ゴール）</h2>
+          <div class="grid-4" style="margin-bottom:10px;">
+            <input type="text" id="goal-title" placeholder="目標名（例: 旅行資金、新PC）" />
+            <input type="number" id="goal-target" min="1" placeholder="目標金額（円）" />
+            <input type="date" id="goal-deadline" title="目標期日（任意）" />
+            <button type="button" class="btn btn-success" onclick="addSavingsGoal()">目標を追加</button>
+          </div>
+          <div id="stats-goals-list"></div>
+        </div>
 
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:4px;">
@@ -1254,7 +1324,7 @@
 
       <!-- 管理パスワードロック画面 -->
       <div id="admin-lock-box" style="text-align:center; padding:18px 10px;">
-        <p style="font-size:0.88rem; color:var(--muted); margin-top:0;">詳細設定・定型支出プリセット・カード締め日・監査ログを開くには管理パスワードを入力してください。</p>
+        <p style="font-size:0.88rem; color:var(--muted); margin-top:0;">詳細設定・カテゴリ別予算・定型支出プリセット・カード締め日・監査ログを開くには管理パスワードを入力してください。</p>
         <div style="display:flex; gap:8px; max-width:340px; margin:0 auto;">
           <input type="password" id="admin-pw-input" placeholder="管理パスワード" onkeydown="if(event.key==='Enter') submitAdminPassword()" />
           <button class="btn btn-primary" style="white-space:nowrap;" onclick="submitAdminPassword()">解除</button>
@@ -1265,7 +1335,7 @@
       <!-- 管理パスワード認証後の詳細設定 -->
       <div id="admin-panel-body" style="display:none;">
         <div class="admin-tabs">
-          <button class="active" data-atab="general" onclick="switchAdminTab('general')">基本・マスタ</button>
+          <button class="active" data-atab="general" onclick="switchAdminTab('general')">基本・マスタ・予算</button>
           <button data-atab="presets" onclick="switchAdminTab('presets')">定型支出ボタン</button>
           <button data-atab="cards" onclick="switchAdminTab('cards')">カード引落設定</button>
           <button data-atab="recurring" onclick="switchAdminTab('recurring')">固定費・JAN</button>
@@ -1280,7 +1350,7 @@
         <div id="apane-general" class="admin-pane active">
           <div class="grid-3" style="margin-bottom:10px;">
             <div>
-              <label>月間予算（円・0で非表示）</label>
+              <label>月間全体予算（円・0で非表示）</label>
               <input type="number" id="adm-monthly-budget" min="0" step="1000" />
             </div>
             <div>
@@ -1355,7 +1425,12 @@
             </div>
           </div>
 
-          <button class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">基本・マスタ設定を保存</button>
+          <div class="sub-panel" style="margin-bottom:12px;">
+            <div class="sub-panel-title"><span>カテゴリ別の月間個別予算（0または空欄で未設定）</span></div>
+            <div id="adm-cat-budgets" class="grid-2"></div>
+          </div>
+
+          <button class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">基本・マスタ・予算設定を保存</button>
         </div>
 
         <!-- タブ2: ワンタップ定型支出ボタン設定 -->
@@ -1567,7 +1642,7 @@
 
           <div style="display:grid; gap:8px; border-top:1px solid var(--border); padding-top:10px;">
             <button class="btn btn-outline" onclick="exportCSV()">CSV出力（Excel対応）</button>
-            <button class="btn btn-outline" onclick="exportJSON()">JSONバックアップをダウンロード（収支全データ）</button>
+            <button class="btn btn-outline" onclick="exportJSON()">JSONバックアップをダウンロード（全データ）</button>
             <div>
               <label>JSONバックアップから復元</label>
               <select id="import-mode" style="margin-bottom:6px;">
@@ -1611,6 +1686,7 @@
       payers: ['自分'],
       defaultPayer: '自分',
       categories: ['生鮮・精肉・鮮魚', '野菜・果物', '乳製品・卵', '加工食品・冷凍', '飲料・酒', 'パン・穀物', 'お菓子・デザート', '調味料', '日用品', '固定費・サブスク', 'その他'],
+      categoryBudgets: {},
       incomeCategories: ['給与・バイト', '仕送り・お小遣い', '臨時収入・ボーナス', 'ポイント還元・キャッシュバック', 'フリマ・売却益', 'その他'],
       paymentMethods: ['現金', 'クレジットカード', 'PayPay・QR決済', '電子マネー・交通系IC', 'デビットカード', 'ポイント・商品券', '口座振替', 'その他'],
       paymentSchedules: {
@@ -1639,6 +1715,8 @@
     let shoppingList = [];
     let recurringList = [];
     let barcodeMasterList = [];
+    let stockList = [];
+    let goalsList = [];
     let editingId = null;
     let editingIncomeId = null;
     let formImagePath = '';
@@ -1664,7 +1742,7 @@
     }
 
     // --- ダークモード / ライトモード切替 ---
-    let themeModePref = localStorage.getItem('rm_theme_mode') || 'auto'; // 'auto' | 'light' | 'dark'
+    let themeModePref = localStorage.getItem('rm_theme_mode') || 'auto';
     const darkMediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
     function applyThemeMode() {
@@ -1843,6 +1921,8 @@
 
       document.getElementById('ocr-engine').value = appSettings.ocrEngine || 'transformers';
       document.getElementById('ocr-auto-run').checked = Boolean(appSettings.ocrAutoRun);
+
+      document.getElementById('stk-cat').innerHTML = cats.map((c) => `<option value="${esc(c)}" ${c === '日用品' ? 'selected' : ''}>${esc(c)}</option>`).join('');
     }
 
     function connectSSE() {
@@ -1859,10 +1939,12 @@
     }
 
     async function loadAllData() {
-      const [rRes, iRes, sRes] = await Promise.all([
+      const [rRes, iRes, sRes, stkRes, gRes] = await Promise.all([
         fetch('/api/receipts'),
         fetch('/api/incomes'),
-        fetch('/api/shopping')
+        fetch('/api/shopping'),
+        fetch('/api/stocks'),
+        fetch('/api/goals')
       ]);
       if (rRes.status === 401 || iRes.status === 401 || sRes.status === 401) {
         document.getElementById('login-modal').classList.add('open');
@@ -1871,8 +1953,243 @@
       receipts = await rRes.json();
       incomes = await iRes.json();
       shoppingList = await sRes.json();
+      stockList = stkRes.ok ? await stkRes.json() : [];
+      goalsList = gRes.ok ? await gRes.json() : [];
       updateDatalists();
       renderAll();
+    }
+
+    // --- 期限・在庫サブタブ切替 ---
+    function switchExpirySubMode(mode) {
+      const isExp = mode === 'expiry';
+      document.getElementById('btn-sub-expiry').classList.toggle('active', isExp);
+      document.getElementById('btn-sub-stock').classList.toggle('active', !isExp);
+      document.getElementById('subpanel-expiry').style.display = isExp ? 'block' : 'none';
+      document.getElementById('subpanel-stock').style.display = isExp ? 'none' : 'block';
+    }
+
+    // --- 日用品・常備品ストック在庫管理 ---
+    async function addStockItem() {
+      const nameEl = document.getElementById('stk-name');
+      const noteEl = document.getElementById('stk-note');
+      const name = nameEl.value.trim();
+      if (!name) return showToast('商品名を入力してください');
+
+      const res = await fetch('/api/stocks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name,
+          note: noteEl.value.trim(),
+          category: document.getElementById('stk-cat').value,
+          level: document.getElementById('stk-level').value
+        })
+      });
+      if (!res.ok) return showToast('ストックの追加に失敗しました');
+      nameEl.value = '';
+      noteEl.value = '';
+      showToast(`「${name}」を常備品ストックに登録しました`);
+    }
+
+    async function updateStockLevel(id, level) {
+      await fetch(`/api/stocks/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ level })
+      });
+    }
+
+    async function deleteStockItem(id) {
+      if (!confirm('この常備品ストックを削除しますか？')) return;
+      await fetch(`/api/stocks/${id}`, { method: 'DELETE' });
+      showToast('削除しました');
+    }
+
+    async function addStockToShopping(name, category, note) {
+      await fetch('/api/shopping', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, category, note, qty: 1 })
+      });
+      showToast(`「${name}」を買い物リストに追加しました`);
+    }
+
+    function renderStocks() {
+      const filter = document.getElementById('stk-filter')?.value || 'all';
+      const list = stockList.filter((s) => {
+        if (filter === 'shortage') return s.level === 'low' || s.level === 'empty';
+        if (filter === 'full') return s.level === 'full';
+        return true;
+      });
+
+      const el = document.getElementById('stock-list');
+      if (list.length === 0) {
+        el.innerHTML = '<p style="text-align:center; color:var(--muted); margin:8px 0;">該当する常備品ストックはありません</p>';
+      } else {
+        el.innerHTML = list.map((s) => {
+          const badge = s.level === 'empty'
+            ? '<span class="badge badge-danger">在庫切れ</span>'
+            : s.level === 'low'
+              ? '<span class="badge badge-warn">残りわずか</span>'
+              : '<span class="badge badge-ok">十分あり</span>';
+
+          return `
+            <div class="line-row">
+              <div>
+                <div><strong>${esc(s.name)}</strong> ${badge} <span class="badge badge-gray">${esc(s.category)}</span></div>
+                ${s.note ? `<div style="font-size:0.78rem; color:var(--muted);">${esc(s.note)}</div>` : ''}
+              </div>
+              <div style="display:flex; gap:4px; flex-wrap:wrap;">
+                <button class="btn ${s.level === 'full' ? 'btn-success' : 'btn-outline'} btn-sm" onclick="updateStockLevel('${s.id}','full')">十分</button>
+                <button class="btn ${s.level === 'low' ? 'btn-warn' : 'btn-outline'} btn-sm" onclick="updateStockLevel('${s.id}','low')">わずか</button>
+                <button class="btn ${s.level === 'empty' ? 'btn-danger' : 'btn-outline'} btn-sm" onclick="updateStockLevel('${s.id}','empty')">切れ</button>
+                <button class="btn btn-primary btn-sm" onclick="addStockToShopping('${esc(s.name)}','${esc(s.category)}','${esc(s.note)}')">＋買物</button>
+                <button class="btn btn-outline btn-sm" onclick="deleteStockItem('${s.id}')">削除</button>
+              </div>
+            </div>`;
+        }).join('');
+      }
+
+      const homeEl = document.getElementById('home-stock-alert-list');
+      const shortages = stockList.filter((s) => s.level === 'empty' || s.level === 'low');
+      if (shortages.length === 0) {
+        homeEl.innerHTML = '<p style="color:var(--muted); font-size:0.86rem; margin:4px 0;">在庫切れ・残りわずかの常備品はありません</p>';
+      } else {
+        homeEl.innerHTML = shortages.slice(0, 6).map((s) => `
+          <div class="line-row" style="padding:6px 0;">
+            <span>
+              <strong>${esc(s.name)}</strong>
+              <span class="badge ${s.level === 'empty' ? 'badge-danger' : 'badge-warn'}">${s.level === 'empty' ? '在庫切れ' : '残りわずか'}</span>
+            </span>
+            <button class="btn btn-primary btn-sm" onclick="addStockToShopping('${esc(s.name)}','${esc(s.category)}','${esc(s.note)}')">＋買物リスト</button>
+          </div>`).join('');
+      }
+    }
+
+    // --- 貯金目標（ウィッシュリスト・積立ゴール） ---
+    async function addSavingsGoal() {
+      const titleEl = document.getElementById('goal-title');
+      const targetEl = document.getElementById('goal-target');
+      const deadlineEl = document.getElementById('goal-deadline');
+      const title = titleEl.value.trim();
+      const targetAmount = Math.round(Number(targetEl.value) || 0);
+      if (!title || targetAmount <= 0) return showToast('目標名と目標金額を入力してください');
+
+      const res = await fetch('/api/goals', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, targetAmount, deadline: deadlineEl.value })
+      });
+      if (!res.ok) return showToast('目標の追加に失敗しました');
+      titleEl.value = '';
+      targetEl.value = '';
+      deadlineEl.value = '';
+      showToast(`貯金目標「${title}」を追加しました`);
+    }
+
+    async function addSavingsAmount(id, delta) {
+      await fetch(`/api/goals/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ addAmount: delta })
+      });
+      showToast(`${delta >= 0 ? '+' : ''}${yen(delta)} を反映しました`);
+    }
+
+    async function promptCustomSavings(id, title) {
+      const raw = prompt(`「${title}」に追加する積立金額（円）を入力してください（マイナスで減額も可）:`);
+      if (raw === null) return;
+      const num = Math.round(Number(raw));
+      if (!num || isNaN(num)) return showToast('有効な数値を入力してください');
+      await addSavingsAmount(id, num);
+    }
+
+    async function deleteSavingsGoal(id) {
+      if (!confirm('この貯金目標を削除しますか？')) return;
+      await fetch(`/api/goals/${id}`, { method: 'DELETE' });
+      showToast('貯金目標を削除しました');
+    }
+
+    function renderGoals() {
+      const statsEl = document.getElementById('stats-goals-list');
+      const homeEl = document.getElementById('home-goals-list');
+
+      if (goalsList.length === 0) {
+        statsEl.innerHTML = '<p style="color:var(--muted); margin:0; font-size:0.86rem;">貯金目標はまだ登録されていません</p>';
+        homeEl.innerHTML = '<p style="color:var(--muted); margin:4px 0; font-size:0.86rem;">登録された貯金目標はありません</p>';
+        return;
+      }
+
+      statsEl.innerHTML = goalsList.map((g) => {
+        const target = Math.max(1, Number(g.target_amount) || 1);
+        const saved = Math.max(0, Number(g.saved_amount) || 0);
+        const remain = Math.max(0, target - saved);
+        const pct = Math.min(100, Math.round((saved / target) * 100));
+        const achieved = saved >= target;
+
+        return `
+          <div class="sub-panel" style="margin-bottom:8px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+              <div>
+                <strong>${esc(g.title)}</strong>
+                ${achieved ? '<span class="badge badge-ok" style="margin-left:4px;">🎉 達成!</span>' : `<span class="badge badge-blue" style="margin-left:4px;">${pct}%</span>`}
+                ${g.deadline ? `<span style="font-size:0.78rem; color:var(--muted); margin-left:6px;">目標日: ${esc(g.deadline)}</span>` : ''}
+              </div>
+              <div style="font-size:0.88rem;">
+                <strong style="color:var(--success);">${yen(saved)}</strong> / ${yen(target)}
+                ${!achieved ? `<span style="color:var(--muted); font-size:0.78rem;">（あと ${yen(remain)}）</span>` : ''}
+              </div>
+            </div>
+            <div class="bar-track" style="height:10px; margin-bottom:8px;">
+              <div class="bar-fill" style="width:${pct}%; background:${achieved ? 'var(--success)' : 'var(--primary)'};"></div>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+              <button type="button" class="btn btn-outline btn-sm" onclick="addSavingsAmount('${g.id}', 1000)">+¥1,000</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="addSavingsAmount('${g.id}', 5000)">+¥5,000</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="promptCustomSavings('${g.id}', '${esc(g.title)}')">金額指定</button>
+              <button type="button" class="btn btn-danger btn-sm" onclick="deleteSavingsGoal('${g.id}')">削除</button>
+            </div>
+          </div>`;
+      }).join('');
+
+      homeEl.innerHTML = goalsList.slice(0, 4).map((g) => {
+        const target = Math.max(1, Number(g.target_amount) || 1);
+        const saved = Math.max(0, Number(g.saved_amount) || 0);
+        const pct = Math.min(100, Math.round((saved / target) * 100));
+        return `
+          <div class="bar-row" style="margin-bottom:8px;">
+            <div class="bar-label" style="font-size:0.82rem;">
+              <span><strong>${esc(g.title)}</strong> (${pct}%)</span>
+              <span>${yen(saved)} / ${yen(target)}</span>
+            </div>
+            <div class="bar-track" style="height:8px;">
+              <div class="bar-fill" style="width:${pct}%; background:${saved >= target ? 'var(--success)' : 'var(--primary)'};"></div>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    // --- 管理画面：カテゴリ別個別予算エディタ ---
+    function renderCategoryBudgetsEditor() {
+      const wrap = document.getElementById('adm-cat-budgets');
+      if (!wrap || !adminDraft) return;
+      const cats = adminDraft.categories || [];
+      const budgets = adminDraft.categoryBudgets || {};
+      wrap.innerHTML = cats.map((c) => `
+        <div>
+          <label>${esc(c)}</label>
+          <input type="number" class="cb-input" data-cat="${esc(c)}" min="0" step="1000" value="${budgets[c] || ''}" placeholder="未設定" />
+        </div>
+      `).join('');
+    }
+
+    function readCategoryBudgetsFromEditor() {
+      const next = {};
+      document.querySelectorAll('#adm-cat-budgets .cb-input').forEach((inp) => {
+        const val = Math.max(0, Math.round(Number(inp.value) || 0));
+        if (val > 0) next[inp.dataset.cat] = val;
+      });
+      return next;
     }
 
     // --- ワンタップ定型支出（クイック登録） ---
@@ -1936,7 +2253,6 @@
       const thisYm = today.slice(0, 7);
       const warnDays = Number(appSettings.expiryWarnDays) || 3;
 
-      // 1. サマリー計算
       const monthSpend = receipts
         .filter((r) => (r.date || '').startsWith(thisYm))
         .reduce((s, r) => s + getReceiptTotal(r), 0);
@@ -1951,7 +2267,6 @@
       const bills = calcCardSchedulesSummary();
       const nextBillTotal = bills.reduce((s, b) => s + b.amount, 0);
 
-      // 期限間近・超過アイテム収集
       const urgentItems = [];
       receipts.forEach((r) => {
         (r.items || []).forEach((it) => {
@@ -1972,7 +2287,7 @@
           <div class="val" style="color:var(--primary)">${yen(monthSpend)}</div>
           ${budget > 0 ? `<div style="font-size:0.73rem; color:var(--muted);">1日目安: ${yen(dailyAllowance)}</div>` : ''}
         </div>
-        <div class="stat-card" style="cursor:pointer;" onclick="switchTab('expiry')">
+        <div class="stat-card" style="cursor:pointer;" onclick="switchTab('expiry'); switchExpirySubMode('expiry')">
           <div class="label">期限間近・超過</div>
           <div class="val" style="color:${urgentItems.length > 0 ? 'var(--danger)' : 'var(--success)'}">${urgentItems.length} 点</div>
           <div style="font-size:0.73rem; color:var(--muted);">${warnDays}日以内対象</div>
@@ -1989,7 +2304,6 @@
         </div>
       `;
 
-      // 2. 期限間近リスト（部分消費ボタン付き）
       const expEl = document.getElementById('home-expiry-list');
       if (urgentItems.length === 0) {
         expEl.innerHTML = '<p style="color:var(--muted); font-size:0.86rem; margin:4px 0;">期限切れ・期限間近の食材はありません 🎉</p>';
@@ -2021,7 +2335,6 @@
         }).join('');
       }
 
-      // 3. 買い物リスト（未購入）
       const shopEl = document.getElementById('home-shopping-list');
       if (uncheckedShopping.length === 0) {
         shopEl.innerHTML = '<p style="color:var(--muted); font-size:0.86rem; margin:4px 0;">未購入の買い物リストはありません</p>';
@@ -2038,7 +2351,6 @@
           </div>`).join('');
       }
 
-      // 4. 今日の収支記録
       const todayReceipts = receipts.filter((r) => r.date === today);
       const todayIncomes = incomes.filter((i) => i.date === today);
       const recEl = document.getElementById('home-today-records');
@@ -2894,7 +3206,7 @@
       showToast('削除しました');
     }
 
-    // --- 履歴＆月次収支バランス＆月間予算 ---
+    // --- 履歴＆月次収支バランス＆月間予算（全体＋カテゴリ別個別予算） ---
     function changeMonth(delta) {
       showAllPeriod = false;
       const [y, m] = selectedMonth.split('-').map(Number);
@@ -2978,35 +3290,69 @@
 
       const budgetCard = document.getElementById('budget-card');
       const budget = Number(appSettings.monthlyBudget) || 0;
-      if (!showAllPeriod && budget > 0) {
-        const monthReceipts = receipts.filter((r) => (r.date || '').startsWith(selectedMonth));
-        const monthSpend = monthReceipts.reduce((s, r) => s + getReceiptTotal(r), 0);
-        const remain = budget - monthSpend;
-        const pct = Math.min(100, Math.round((monthSpend / budget) * 100));
-        const barColor = remain < 0 ? 'var(--danger)' : pct >= 80 ? 'var(--warn)' : 'var(--success)';
+      const catBudgets = appSettings.categoryBudgets || {};
+      const budgetEntries = Object.entries(catBudgets).filter(([, limit]) => Number(limit) > 0);
 
-        const nowStr = todayStr();
-        let paceText = '';
-        if (selectedMonth === nowStr.slice(0, 7)) {
-          const [y, m] = selectedMonth.split('-').map(Number);
-          const lastDay = new Date(y, m, 0).getDate();
-          const curDay = Number(nowStr.slice(8, 10));
-          const daysLeft = Math.max(1, lastDay - curDay + 1);
-          paceText = remain > 0 ? `（残り${daysLeft}日：1日あたり目安 <strong>${yen(Math.floor(remain / daysLeft))}</strong>）` : '（予算超過）';
+      if (!showAllPeriod && (budget > 0 || budgetEntries.length > 0)) {
+        const monthReceipts = receipts.filter((r) => (r.date || '').startsWith(selectedMonth));
+
+        let mainBudgetHtml = '';
+        if (budget > 0) {
+          const monthSpend = monthReceipts.reduce((s, r) => s + getReceiptTotal(r), 0);
+          const remain = budget - monthSpend;
+          const pct = Math.min(100, Math.round((monthSpend / budget) * 100));
+          const barColor = remain < 0 ? 'var(--danger)' : pct >= 80 ? 'var(--warn)' : 'var(--success)';
+
+          const nowStr = todayStr();
+          let paceText = '';
+          if (selectedMonth === nowStr.slice(0, 7)) {
+            const [y, m] = selectedMonth.split('-').map(Number);
+            const lastDay = new Date(y, m, 0).getDate();
+            const curDay = Number(nowStr.slice(8, 10));
+            const daysLeft = Math.max(1, lastDay - curDay + 1);
+            paceText = remain > 0 ? `（残り${daysLeft}日：1日あたり目安 <strong>${yen(Math.floor(remain / daysLeft))}</strong>）` : '（予算超過）';
+          }
+
+          mainBudgetHtml = `
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+              <strong>月間全体予算の進捗（${selectedMonth}）</strong>
+              <span style="font-size:0.84rem;">
+                残り <strong style="color:${remain < 0 ? 'var(--danger)' : 'var(--success)'};">${yen(remain)}</strong> / 予算 ${yen(budget)} ${paceText}
+              </span>
+            </div>
+            <div class="bar-track" style="height:12px;">
+              <div class="bar-fill" style="width:${pct}%; background:${barColor};"></div>
+            </div>
+          `;
+        }
+
+        let catBudgetHtml = '';
+        if (budgetEntries.length > 0) {
+          const monthCatSpend = {};
+          monthReceipts.forEach((r) => (r.items || []).forEach((it) => {
+            const c = it.category || 'その他';
+            monthCatSpend[c] = (monthCatSpend[c] || 0) + calcItemSubtotal(it);
+          }));
+          catBudgetHtml = `<div style="${budget > 0 ? 'margin-top:12px; padding-top:10px; border-top:1px dashed var(--border);' : ''}">` +
+            '<div style="font-size:0.8rem; font-weight:700; color:var(--muted); margin-bottom:6px;">カテゴリ別個別予算の消化状況</div>' +
+            budgetEntries.map(([c, limit]) => {
+              const used = monthCatSpend[c] || 0;
+              const rem = limit - used;
+              const p = Math.min(100, Math.round((used / limit) * 100));
+              const col = rem < 0 ? 'var(--danger)' : p >= 80 ? 'var(--warn)' : 'var(--primary)';
+              return `
+                <div class="bar-row" style="margin-bottom:6px;">
+                  <div class="bar-label" style="font-size:0.8rem;">
+                    <span>${esc(c)}</span>
+                    <span>${yen(used)} / ${yen(limit)}（残 <strong style="color:${rem < 0 ? 'var(--danger)' : 'var(--success)'};">${yen(rem)}</strong>）</span>
+                  </div>
+                  <div class="bar-track" style="height:7px;"><div class="bar-fill" style="width:${p}%; background:${col};"></div></div>
+                </div>`;
+            }).join('') + '</div>';
         }
 
         budgetCard.style.display = 'block';
-        budgetCard.innerHTML = `
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
-            <strong>月間予算の進捗（${selectedMonth}）</strong>
-            <span style="font-size:0.84rem;">
-              残り <strong style="color:${remain < 0 ? 'var(--danger)' : 'var(--success)'};">${yen(remain)}</strong> / 予算 ${yen(budget)} ${paceText}
-            </span>
-          </div>
-          <div class="bar-track" style="height:12px;">
-            <div class="bar-fill" style="width:${pct}%; background:${barColor};"></div>
-          </div>
-        `;
+        budgetCard.innerHTML = mainBudgetHtml + catBudgetHtml;
       } else {
         budgetCard.style.display = 'none';
       }
@@ -3715,6 +4061,8 @@
       renderHistory();
       renderCalendar();
       renderExpiry();
+      renderStocks();
+      renderGoals();
       renderShopping();
       renderStats();
     }
@@ -4046,6 +4394,7 @@
 
       renderQuickPresetsEditor();
       renderCardSchedulesEditor();
+      renderCategoryBudgetsEditor();
 
       // 固定費タブ
       document.getElementById('rec-payer').innerHTML = payers.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
@@ -4180,6 +4529,7 @@
         defaultPayer: document.getElementById('adm-def-payer').value,
         storages: adminDraft.storages,
         categories: adminDraft.categories,
+        categoryBudgets: readCategoryBudgetsFromEditor(),
         incomeCategories: adminDraft.incomeCategories,
         paymentMethods: adminDraft.paymentMethods,
         paymentSchedules: readCardSchedulesFromEditor(),
@@ -4340,7 +4690,10 @@
       downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), `household_${todayStr()}.csv`);
     }
     function exportJSON() {
-      downloadBlob(new Blob([JSON.stringify({ receipts, incomes }, null, 2)], { type: 'application/json' }), `household_backup_${todayStr()}.json`);
+      downloadBlob(
+        new Blob([JSON.stringify({ receipts, incomes, stocks: stockList, goals: goalsList }, null, 2)], { type: 'application/json' }),
+        `household_backup_${todayStr()}.json`
+      );
     }
     async function importJSON(event) {
       const file = event.target.files[0];
@@ -4411,9 +4764,30 @@
             receiver: appSettings.defaultPayer || '自分',
             memo: 'サンプル収入データ'
           })
+        }),
+        fetch('/api/stocks', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: 'トイレットペーパー',
+            category: '日用品',
+            storage: '常温',
+            level: 'low',
+            note: '2倍巻き12ロール'
+          })
+        }),
+        fetch('/api/goals', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: '旅行・イベント積立',
+            targetAmount: 100000,
+            savedAmount: 35000,
+            deadline: addDays(todayStr(), 120)
+          })
         })
       ]);
-      showToast('サンプル（支出・収入・複数個在庫）を追加しました');
+      showToast('サンプル（支出・収入・在庫・貯金目標）を追加しました');
     }
 
     async function resetAllData() {

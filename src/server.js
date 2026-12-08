@@ -18,7 +18,7 @@ const NOTIFY_CRON = process.env.NOTIFY_CRON || '0 8 * * *';
 const BACKUP_CRON = process.env.BACKUP_CRON || '0 3 * * *';
 
 const MAX_LOGIN_ATTEMPTS = 5;
-const LOCK_DURATION_MS = 5 * 60 * 1000; // 5分間ロック
+const LOCK_DURATION_MS = 5 * 60 * 1000;
 
 const DATA_DIR = path.join(__dirname, 'data');
 const UPLOAD_DIR = path.join(__dirname, 'uploads');
@@ -90,6 +90,26 @@ db.exec(`
     storage TEXT DEFAULT '冷蔵',
     qty INTEGER DEFAULT 1,
     checked INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS stock_items (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    category TEXT DEFAULT '日用品',
+    storage TEXT DEFAULT '常温',
+    level TEXT DEFAULT 'full',
+    note TEXT DEFAULT '',
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS savings_goals (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    target_amount INTEGER NOT NULL,
+    saved_amount INTEGER DEFAULT 0,
+    deadline TEXT DEFAULT '',
+    memo TEXT DEFAULT '',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
   );
 
@@ -202,7 +222,6 @@ function writeAuditLog(req, action, detail = '') {
   }
 }
 
-// ログイン試行回数制限（ブルートフォース対策）
 const loginAttemptMap = new Map();
 
 function checkLoginLock(req, scope) {
@@ -245,6 +264,7 @@ const DEFAULT_SETTINGS = {
   payers: ['自分'],
   defaultPayer: '自分',
   categories: ['生鮮・精肉・鮮魚', '野菜・果物', '乳製品・卵', '加工食品・冷凍', '飲料・酒', 'パン・穀物', 'お菓子・デザート', '調味料', '日用品', '固定費・サブスク', 'その他'],
+  categoryBudgets: {},
   incomeCategories: ['給与・バイト', '仕送り・お小遣い', '臨時収入・ボーナス', 'ポイント還元・キャッシュバック', 'フリマ・売却益', 'その他'],
   paymentMethods: ['現金', 'クレジットカード', 'PayPay・QR決済', '電子マネー・交通系IC', 'デビットカード', 'ポイント・商品券', '口座振替', 'その他'],
   paymentSchedules: {
@@ -285,6 +305,7 @@ function getPublicSettings() {
     payers: s.payers,
     defaultPayer: s.defaultPayer,
     categories: s.categories,
+    categoryBudgets: s.categoryBudgets || {},
     incomeCategories: s.incomeCategories,
     paymentMethods: s.paymentMethods,
     paymentSchedules: s.paymentSchedules || {},
@@ -420,7 +441,7 @@ app.use(express.json({ limit: '15mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/uploads', requireAuth, express.static(UPLOAD_DIR));
 
-// --- 認証API（試行回数制限＆監査ログ付き） ---
+// --- 認証API ---
 app.get('/api/auth/status', (req, res) => {
   const s = getAppSettings();
   res.json({
@@ -608,6 +629,14 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
   if (Array.isArray(body.payers) && body.payers.length > 0) updates.payers = body.payers;
   if (typeof body.defaultPayer === 'string') updates.defaultPayer = body.defaultPayer;
   if (Array.isArray(body.categories) && body.categories.length > 0) updates.categories = body.categories;
+  if (body.categoryBudgets && typeof body.categoryBudgets === 'object' && !Array.isArray(body.categoryBudgets)) {
+    const cleanBudgets = {};
+    for (const [cat, amt] of Object.entries(body.categoryBudgets)) {
+      const num = Math.max(0, Math.round(Number(amt) || 0));
+      if (num > 0) cleanBudgets[cat] = num;
+    }
+    updates.categoryBudgets = cleanBudgets;
+  }
   if (Array.isArray(body.incomeCategories) && body.incomeCategories.length > 0) updates.incomeCategories = body.incomeCategories;
   if (Array.isArray(body.paymentMethods) && body.paymentMethods.length > 0) updates.paymentMethods = body.paymentMethods;
 
@@ -689,6 +718,7 @@ app.post('/api/admin/merge-items', requireAdmin, (req, res) => {
   const info = db.prepare('UPDATE items SET name = ? WHERE name = ?').run(toName.trim(), fromName.trim());
   db.prepare('UPDATE shopping_list SET name = ? WHERE name = ?').run(toName.trim(), fromName.trim());
   db.prepare('UPDATE barcode_master SET name = ? WHERE name = ?').run(toName.trim(), fromName.trim());
+  db.prepare('UPDATE stock_items SET name = ? WHERE name = ?').run(toName.trim(), fromName.trim());
   writeAuditLog(req, 'ITEM_MERGE', `「${fromName}」→「${toName}」(${info.changes}件)`);
   broadcastUpdate('all');
   res.json({ ok: true, updated: info.changes });
@@ -705,6 +735,89 @@ app.post('/api/admin/cleanup-images', requireAdmin, (req, res) => {
   }
   writeAuditLog(req, 'IMAGE_CLEANUP', `未使用画像 ${deleted}件を削除`);
   res.json({ ok: true, deleted });
+});
+
+// --- 日用品・常備品ストック在庫 API ---
+app.get('/api/stocks', requireAuth, (req, res) => {
+  const rows = db.prepare(`
+    SELECT * FROM stock_items
+    ORDER BY CASE level WHEN 'empty' THEN 1 WHEN 'low' THEN 2 ELSE 3 END, updated_at DESC
+  `).all();
+  res.json(rows);
+});
+
+app.post('/api/stocks', requireAuth, (req, res) => {
+  const { name, category = '日用品', storage = '常温', level = 'full', note = '' } = req.body || {};
+  if (!name || !name.trim()) return res.status(400).json({ error: '商品名を入力してください' });
+  const validLevel = ['full', 'low', 'empty'].includes(level) ? level : 'full';
+  const id = `stk_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+  db.prepare(`
+    INSERT INTO stock_items (id, name, category, storage, level, note, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+  `).run(id, name.trim(), category, storage, validLevel, String(note || '').trim());
+  broadcastUpdate('stocks');
+  res.status(201).json({ id });
+});
+
+app.patch('/api/stocks/:id', requireAuth, (req, res) => {
+  const { level, note } = req.body || {};
+  if (level && ['full', 'low', 'empty'].includes(level)) {
+    db.prepare('UPDATE stock_items SET level = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(level, req.params.id);
+  }
+  if (note !== undefined) {
+    db.prepare('UPDATE stock_items SET note = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(String(note).trim(), req.params.id);
+  }
+  broadcastUpdate('stocks');
+  res.json({ ok: true });
+});
+
+app.delete('/api/stocks/:id', requireAuth, (req, res) => {
+  db.prepare('DELETE FROM stock_items WHERE id = ?').run(req.params.id);
+  broadcastUpdate('stocks');
+  res.json({ ok: true });
+});
+
+// --- 貯金目標（ウィッシュリスト・積立ゴール） API ---
+app.get('/api/goals', requireAuth, (req, res) => {
+  const rows = db.prepare('SELECT * FROM savings_goals ORDER BY created_at DESC').all();
+  res.json(rows);
+});
+
+app.post('/api/goals', requireAuth, (req, res) => {
+  const { title, targetAmount, savedAmount = 0, deadline = '', memo = '' } = req.body || {};
+  const tAmt = Math.round(Number(targetAmount) || 0);
+  if (!title || !title.trim() || tAmt <= 0) {
+    return res.status(400).json({ error: '目標名と目標金額（1円以上）を入力してください' });
+  }
+  const id = `goal_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+  db.prepare(`
+    INSERT INTO savings_goals (id, title, target_amount, saved_amount, deadline, memo)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(id, title.trim(), tAmt, Math.max(0, Math.round(Number(savedAmount) || 0)), deadline || '', String(memo || '').trim());
+  broadcastUpdate('goals');
+  res.status(201).json({ id });
+});
+
+app.patch('/api/goals/:id', requireAuth, (req, res) => {
+  const { addAmount, savedAmount } = req.body || {};
+  const row = db.prepare('SELECT saved_amount FROM savings_goals WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '目標が見つかりません' });
+
+  let nextSaved = Number(row.saved_amount) || 0;
+  if (typeof addAmount === 'number') {
+    nextSaved = Math.max(0, nextSaved + Math.round(addAmount));
+  } else if (savedAmount !== undefined) {
+    nextSaved = Math.max(0, Math.round(Number(savedAmount) || 0));
+  }
+  db.prepare('UPDATE savings_goals SET saved_amount = ? WHERE id = ?').run(nextSaved, req.params.id);
+  broadcastUpdate('goals');
+  res.json({ ok: true, savedAmount: nextSaved });
+});
+
+app.delete('/api/goals/:id', requireAuth, (req, res) => {
+  db.prepare('DELETE FROM savings_goals WHERE id = ?').run(req.params.id);
+  broadcastUpdate('goals');
+  res.json({ ok: true });
 });
 
 // --- 収入管理 API ---
@@ -983,6 +1096,13 @@ function learnBarcodeFromItem(buyDate, it) {
   `).run(jan, it.name.trim(), Number(it.unitPrice) || 0, it.taxMode || 'inc', it.category || 'その他', it.storage || '冷蔵', shelfDays);
 }
 
+// レシート登録時に同名ストックがあれば自動で「十分あり(full)」へ補充
+function replenishStockByName(itemName) {
+  const clean = String(itemName || '').trim();
+  if (!clean) return;
+  db.prepare("UPDATE stock_items SET level = 'full', updated_at = CURRENT_TIMESTAMP WHERE name = ? AND level != 'full'").run(clean);
+}
+
 const insertReceiptTx = db.transaction((receipt) => {
   db.prepare(`
     INSERT INTO receipts (
@@ -1038,6 +1158,7 @@ const insertReceiptTx = db.transaction((receipt) => {
       it.status || 'active'
     );
     learnBarcodeFromItem(receipt.date, it);
+    replenishStockByName(it.name);
   }
 });
 
@@ -1222,12 +1343,16 @@ app.post('/api/import', requireAdmin, (req, res) => {
   const { mode, data } = req.body;
   const receiptList = Array.isArray(data) ? data : (Array.isArray(data?.receipts) ? data.receipts : null);
   const incomeList = Array.isArray(data?.incomes) ? data.incomes : [];
+  const stockList = Array.isArray(data?.stocks) ? data.stocks : [];
+  const goalList = Array.isArray(data?.goals) ? data.goals : [];
   if (!receiptList) return res.status(400).json({ error: 'JSONフォーマットが不正です' });
 
   const runImport = db.transaction(() => {
     if (mode === 'overwrite') {
       db.prepare('DELETE FROM receipts').run();
       if (incomeList.length > 0) db.prepare('DELETE FROM incomes').run();
+      if (stockList.length > 0) db.prepare('DELETE FROM stock_items').run();
+      if (goalList.length > 0) db.prepare('DELETE FROM savings_goals').run();
     }
     for (const r of receiptList) {
       const id = r.id || `r_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
@@ -1245,6 +1370,26 @@ app.post('/api/import', requireAdmin, (req, res) => {
     for (const inc of incomeList) {
       const id = inc.id || `inc_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
       upsertInc.run(id, inc.date || getTodayJST(), inc.title || '収入', inc.category || '給与・バイト', Number(inc.amount) || 0, inc.receiver || '自分', inc.memo || '');
+    }
+    const upsertStk = db.prepare(`
+      INSERT INTO stock_items (id, name, category, storage, level, note)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name, category = excluded.category, storage = excluded.storage, level = excluded.level, note = excluded.note
+    `);
+    for (const st of stockList) {
+      const id = st.id || `stk_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+      upsertStk.run(id, st.name || '常備品', st.category || '日用品', st.storage || '常温', st.level || 'full', st.note || '');
+    }
+    const upsertGoal = db.prepare(`
+      INSERT INTO savings_goals (id, title, target_amount, saved_amount, deadline, memo)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        title = excluded.title, target_amount = excluded.target_amount, saved_amount = excluded.saved_amount, deadline = excluded.deadline, memo = excluded.memo
+    `);
+    for (const g of goalList) {
+      const id = g.id || `goal_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+      upsertGoal.run(id, g.title || '貯金目標', Number(g.target_amount || g.targetAmount) || 0, Number(g.saved_amount || g.savedAmount) || 0, g.deadline || '', g.memo || '');
     }
   });
   runImport();
