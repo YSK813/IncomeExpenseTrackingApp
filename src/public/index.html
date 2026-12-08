@@ -186,7 +186,7 @@
     }
     input:focus, select:focus { outline: 2px solid #93c5fd; border-color: var(--primary); }
 
-    /* ワンタップ定型支出ボタン群 */
+    /* ワンタップ定型支出・テンプレートボタン群 */
     .quick-preset-grid {
       display: flex;
       flex-wrap: wrap;
@@ -350,6 +350,31 @@
       font-weight: 600;
     }
 
+    .sale-banner {
+      background: linear-gradient(135deg, #fef3c7, #fde68a);
+      border: 1px solid #f59e0b;
+      color: #92400e;
+      border-radius: var(--radius);
+      padding: 11px 14px;
+      margin-bottom: 14px;
+      font-size: 0.86rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .menu-card-item {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-bottom: 8px;
+      background: #fff;
+    }
+    .menu-card-item:last-child { margin-bottom: 0; }
+
     .receipt-thumb {
       max-height: 110px;
       border-radius: 6px;
@@ -442,7 +467,7 @@
     .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
     .cal-head { text-align: center; font-size: 0.76rem; font-weight: 700; color: var(--muted); padding: 4px 0; }
     .cal-cell {
-      min-height: 82px;
+      min-height: 86px;
       border: 1px solid var(--border);
       border-radius: 6px;
       padding: 4px;
@@ -457,7 +482,8 @@
     .cal-cell.selected { border: 2px solid var(--primary); background: #eff6ff; }
     .cal-cell.today { background: #fefce8; }
     .cal-cell.empty { background: transparent; border-color: transparent; cursor: default; }
-    .cal-day-num { font-weight: 800; font-size: 0.8rem; }
+    .cal-day-num { font-weight: 800; font-size: 0.8rem; display: flex; justify-content: space-between; align-items: center; }
+    .cal-sale { color: #92400e; background: #fde68a; border-radius: 4px; padding: 0 3px; font-size: 0.65rem; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .cal-inc { color: var(--success); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .cal-spend { color: var(--primary); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .cal-exp { color: #b45309; background: #fef3c7; border-radius: 4px; padding: 1px 4px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -477,7 +503,7 @@
     .modal {
       background: #fff;
       border-radius: 12px;
-      max-width: 760px;
+      max-width: 780px;
       width: 100%;
       padding: 18px;
       max-height: 90vh;
@@ -667,6 +693,7 @@
     body.dark-mode .item-row,
     body.dark-mode .sub-panel,
     body.dark-mode .tax-summary-box,
+    body.dark-mode .menu-card-item,
     body.dark-mode .audit-table th {
       background: #162032;
       border-color: var(--border);
@@ -695,6 +722,12 @@
       color: #60a5fa;
     }
 
+    body.dark-mode .sale-banner {
+      background: rgba(217, 119, 6, 0.22);
+      border-color: #b45309;
+      color: #fde68a;
+    }
+
     body.dark-mode .total-box {
       background: rgba(37, 99, 235, 0.16);
       border-color: #1d4ed8;
@@ -720,7 +753,8 @@
     body.dark-mode .cal-cell.selected {
       background: rgba(59, 130, 246, 0.2);
     }
-    body.dark-mode .cal-exp {
+    body.dark-mode .cal-exp,
+    body.dark-mode .cal-sale {
       background: rgba(217, 119, 6, 0.25);
       color: #fcd34d;
     }
@@ -748,6 +782,7 @@
     body.dark-mode #draft-banner { background: rgba(234, 179, 8, 0.14) !important; border-color: #854d0e !important; }
     body.dark-mode #draft-banner span { color: #fde047 !important; }
     body.dark-mode #recipe-result-box,
+    body.dark-mode #ai-diagnosis-box,
     body.dark-mode #ocr-raw-text {
       background: #0f172a !important;
       color: var(--text) !important;
@@ -777,7 +812,7 @@
       <button data-tab="calendar" onclick="switchTab('calendar')"><span class="nav-ico">📅</span><span>カレンダー</span></button>
       <button data-tab="expiry" onclick="switchTab('expiry')"><span class="nav-ico">⏳</span><span>期限・在庫</span></button>
       <button data-tab="shopping" onclick="switchTab('shopping')"><span class="nav-ico">🛒</span><span>買物リスト</span></button>
-      <button data-tab="stats" onclick="switchTab('stats')"><span class="nav-ico">📊</span><span>統計・引落</span></button>
+      <button data-tab="stats" onclick="switchTab('stats')"><span class="nav-ico">📊</span><span>統計・AI</span></button>
 
       <div class="sidebar-quick">
         <button onclick="addSampleData()" style="font-size:0.82rem; color:var(--text);">＋ サンプルデータ追加</button>
@@ -788,6 +823,9 @@
     <main>
       <!-- 0. ホーム（今日のまとめ） -->
       <section id="tab-home" class="tab-panel active">
+        <!-- 本日の特売日・ポイントデー通知バナー -->
+        <div id="home-sale-banner" class="sale-banner" style="display:none;"></div>
+
         <!-- ワンタップ定型支出（クイック登録） -->
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
@@ -799,6 +837,17 @@
 
         <!-- 今日のサマリー -->
         <div class="summary-grid" id="home-summary-grid"></div>
+
+        <!-- AIによる今日のメニュー候補（冷蔵庫の在庫・期限間近から提案） -->
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+            <h2 style="margin:0;">🍳 AIによる今日のメニュー候補（在庫・期限優先）</h2>
+            <button type="button" class="btn btn-primary btn-sm" id="home-ai-menu-btn" onclick="generateAIMenuCandidates('home')">🤖 在庫から献立を3案提案</button>
+          </div>
+          <div id="home-ai-menu-result" style="font-size:0.86rem;">
+            <p style="color:var(--muted); margin:0;">ボタンを押すと、冷蔵庫の賞味期限が近い食材を優先した主菜・副菜メニューと、足りない買い足し食材を提案します。</p>
+          </div>
+        </div>
 
         <div class="grid-2">
           <!-- 左：期限切れ・期限間近の食材（部分消費対応） -->
@@ -1055,14 +1104,18 @@
         </div>
       </section>
 
-      <!-- 2. 履歴・月次収支バランス -->
+      <!-- 2. 履歴・月次/年間収支バランス -->
       <section id="tab-history" class="tab-panel">
         <div class="card">
           <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:10px;">
-            <button class="btn btn-outline btn-sm" onclick="changeMonth(-1)">◀ 前月</button>
-            <strong id="history-month-label" style="min-width:90px; text-align:center;"></strong>
-            <button class="btn btn-outline btn-sm" onclick="changeMonth(1)">次月 ▶</button>
-            <button class="btn btn-outline btn-sm" onclick="toggleAllPeriod()" id="all-period-btn">全期間</button>
+            <button class="btn btn-outline btn-sm" onclick="changePeriod(-1)">◀ 前へ</button>
+            <strong id="history-month-label" style="min-width:95px; text-align:center;"></strong>
+            <button class="btn btn-outline btn-sm" onclick="changePeriod(1)">次へ ▶</button>
+            <select id="period-mode-select" style="width:auto; padding:4px 8px; font-size:0.8rem;" onchange="changePeriodMode(this.value)">
+              <option value="month">月別表示</option>
+              <option value="year">年間集計 (年別)</option>
+              <option value="all">全期間</option>
+            </select>
           </div>
           <div class="grid-4">
             <input type="text" id="h-search" placeholder="店舗・商品・割引理由..." oninput="renderHistory()" />
@@ -1083,13 +1136,13 @@
       <!-- 3. 月間カレンダー -->
       <section id="tab-calendar" class="tab-panel">
         <div class="card">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
             <div style="display:flex; gap:6px; align-items:center;">
-              <button class="btn btn-outline btn-sm" onclick="changeMonth(-1)">◀ 前月</button>
+              <button class="btn btn-outline btn-sm" onclick="changeCalendarMonth(-1)">◀ 前月</button>
               <strong id="cal-month-label" style="min-width:95px; text-align:center;"></strong>
-              <button class="btn btn-outline btn-sm" onclick="changeMonth(1)">次月 ▶</button>
+              <button class="btn btn-outline btn-sm" onclick="changeCalendarMonth(1)">次月 ▶</button>
             </div>
-            <span style="font-size:0.78rem; color:var(--muted);">日付をタップして詳細表示</span>
+            <span style="font-size:0.78rem; color:var(--muted);">日付をタップして特売日・収支・期限を表示</span>
           </div>
           <div class="cal-grid" id="cal-grid"></div>
         </div>
@@ -1099,7 +1152,7 @@
       <!-- 4. 賞味期限 ＆ 日用品・常備品ストック在庫管理 -->
       <section id="tab-expiry" class="tab-panel">
         <div class="entry-mode-switch" style="margin-bottom:12px;">
-          <button type="button" id="btn-sub-expiry" class="active expense" onclick="switchExpirySubMode('expiry')">⏳ 賞味期限管理</button>
+          <button type="button" id="btn-sub-expiry" class="active expense" onclick="switchExpirySubMode('expiry')">⏳ 賞味期限・AI献立</button>
           <button type="button" id="btn-sub-stock" class="income" onclick="switchExpirySubMode('stock')">📦 常備品・日用品ストック</button>
         </div>
 
@@ -1124,14 +1177,14 @@
 
             <div class="sub-panel" style="margin-bottom:0;">
               <div class="sub-panel-title">
-                <span>使い切りレシピ検索・AI提案（下の食材をチェック）</span>
+                <span>🍳 AIによるメニュー候補・レシピ検索（下の食材をチェック、未選択時は期限順で自動選定）</span>
               </div>
               <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                <button type="button" class="btn btn-primary btn-sm" onclick="requestRecipeSuggestion()">AIで使い切り献立を提案</button>
+                <button type="button" class="btn btn-primary btn-sm" id="expiry-ai-menu-btn" onclick="generateAIMenuCandidates('expiry')">🤖 AIでメニュー候補＆不足食材を提案</button>
                 <button type="button" class="btn btn-outline btn-sm" onclick="openExternalRecipeSearch('cookpad')">クックパッドで検索</button>
                 <button type="button" class="btn btn-outline btn-sm" onclick="openExternalRecipeSearch('google')">Googleでレシピ検索</button>
               </div>
-              <div id="recipe-result-box" style="display:none; margin-top:10px; background:#fff; border:1px solid var(--border); border-radius:6px; padding:10px; font-size:0.86rem; white-space:pre-wrap;"></div>
+              <div id="recipe-result-box" style="display:none; margin-top:10px; background:#fff; border:1px solid var(--border); border-radius:6px; padding:10px; font-size:0.86rem;"></div>
             </div>
           </div>
           <div class="card" id="expiry-list"></div>
@@ -1170,8 +1223,17 @@
         </div>
       </section>
 
-      <!-- 5. 買い物リスト -->
+      <!-- 5. 買い物リスト ＆ 定例買い物テンプレート -->
       <section id="tab-shopping" class="tab-panel">
+        <!-- 定例買い物テンプレート（よく買うセット） -->
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+            <h2 style="margin:0;">📋 定例買い物テンプレート（よく買うセットを一括追加）</h2>
+            <button type="button" class="btn btn-outline btn-sm" onclick="saveCurrentShoppingAsTemplate()">現在の未購入リストをセット保存</button>
+          </div>
+          <div id="shopping-templates-grid" class="quick-preset-grid"></div>
+        </div>
+
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
             <h2 style="margin:0;">買い物リストに追加</h2>
@@ -1204,8 +1266,31 @@
         </div>
       </section>
 
-      <!-- 6. 統計・引き落とし予定・貯金目標・廃棄ランキング・底値 -->
+      <!-- 6. 統計・AI家計診断・引き落とし予定・貯金目標・底値 -->
       <section id="tab-stats" class="tab-panel">
+        <div class="card" style="padding:10px 14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div style="display:flex; gap:6px; align-items:center;">
+            <button class="btn btn-outline btn-sm" onclick="changePeriod(-1)">◀ 前へ</button>
+            <strong id="stats-period-label" style="min-width:95px; text-align:center;"></strong>
+            <button class="btn btn-outline btn-sm" onclick="changePeriod(1)">次へ ▶</button>
+            <select id="stats-period-mode" style="width:auto; padding:4px 8px; font-size:0.8rem;" onchange="changePeriodMode(this.value)">
+              <option value="month">月別集計</option>
+              <option value="year">年間集計 (年別)</option>
+              <option value="all">全期間</option>
+            </select>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-ai-diagnose" onclick="runAIDiagnosis()">🤖 AI家計診断＆節約アドバイス</button>
+        </div>
+
+        <!-- AI家計診断レポート表示エリア -->
+        <div id="ai-diagnosis-card" class="card" style="display:none; border-color:#93c5fd;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <h2 style="margin:0; color:var(--primary);">🤖 AI家計診断＆節約アドバイスレポート</h2>
+            <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('ai-diagnosis-card').style.display='none'">閉じる</button>
+          </div>
+          <div id="ai-diagnosis-box" style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:12px; font-size:0.88rem; white-space:pre-wrap; line-height:1.6;"></div>
+        </div>
+
         <div class="summary-grid" id="stats-summary"></div>
         <div class="card" id="stats-card-bills"></div>
 
@@ -1324,7 +1409,7 @@
 
       <!-- 管理パスワードロック画面 -->
       <div id="admin-lock-box" style="text-align:center; padding:18px 10px;">
-        <p style="font-size:0.88rem; color:var(--muted); margin-top:0;">詳細設定・カテゴリ別予算・定型支出プリセット・カード締め日・監査ログを開くには管理パスワードを入力してください。</p>
+        <p style="font-size:0.88rem; color:var(--muted); margin-top:0;">詳細設定・特売日・買物セット・カテゴリ別予算・監査ログを開くには管理パスワードを入力してください。</p>
         <div style="display:flex; gap:8px; max-width:340px; margin:0 auto;">
           <input type="password" id="admin-pw-input" placeholder="管理パスワード" onkeydown="if(event.key==='Enter') submitAdminPassword()" />
           <button class="btn btn-primary" style="white-space:nowrap;" onclick="submitAdminPassword()">解除</button>
@@ -1336,7 +1421,8 @@
       <div id="admin-panel-body" style="display:none;">
         <div class="admin-tabs">
           <button class="active" data-atab="general" onclick="switchAdminTab('general')">基本・マスタ・予算</button>
-          <button data-atab="presets" onclick="switchAdminTab('presets')">定型支出ボタン</button>
+          <button data-atab="presets" onclick="switchAdminTab('presets')">定型支出・買物セット</button>
+          <button data-atab="sales" onclick="switchAdminTab('sales')">店舗特売日</button>
           <button data-atab="cards" onclick="switchAdminTab('cards')">カード引落設定</button>
           <button data-atab="recurring" onclick="switchAdminTab('recurring')">固定費・JAN</button>
           <button data-atab="merge" onclick="switchAdminTab('merge')">表記ゆれ統合</button>
@@ -1433,12 +1519,10 @@
           <button class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">基本・マスタ・予算設定を保存</button>
         </div>
 
-        <!-- タブ2: ワンタップ定型支出ボタン設定 -->
+        <!-- タブ2: ワンタップ定型支出 ＆ 定例買い物セット管理 -->
         <div id="apane-presets" class="admin-pane">
-          <p style="font-size:0.82rem; color:var(--muted); margin-top:0;">
-            ホーム画面や入力画面に並べる「ワンタップ定型支出ボタン」を登録できます。
-          </p>
           <div class="sub-panel">
+            <div class="sub-panel-title"><span>⚡ ワンタップ定型支出ボタン</span></div>
             <div class="grid-3" style="margin-bottom:6px;">
               <input type="text" id="qp-label" placeholder="ボタン名（例: ☕ コーヒー）" />
               <input type="text" id="qp-store" placeholder="店舗名（例: セブンイレブン）" />
@@ -1451,10 +1535,53 @@
             </div>
             <div id="adm-preset-list" style="font-size:0.84rem;"></div>
           </div>
-          <button class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">定型支出ボタンを保存</button>
+
+          <div class="sub-panel" style="margin-bottom:12px;">
+            <div class="sub-panel-title"><span>📋 定例買い物テンプレート（よく買うセット）</span></div>
+            <div class="grid-2" style="margin-bottom:6px;">
+              <input type="text" id="tpl-title" placeholder="セット名（例: 毎週の定番、カレー材料）" />
+              <input type="text" id="tpl-items" placeholder="商品名を「、」区切り（例: 牛乳 1L、卵 10個、食パン）" />
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" style="width:100%; margin-bottom:8px;" onclick="addShoppingTemplateFromAdmin()">買い物セットを追加</button>
+            <div id="adm-template-list" style="font-size:0.84rem;"></div>
+          </div>
+
+          <button class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">プリセット・セット設定を保存</button>
         </div>
 
-        <!-- タブ3: クレジットカード・後払い 引き落とし設定 -->
+        <!-- タブ3: 店舗の特売日・ポイントデー設定 -->
+        <div id="apane-sales" class="admin-pane">
+          <p style="font-size:0.82rem; color:var(--muted); margin-top:0;">
+            よく行くスーパーやドラッグストアの特売日・ポイント倍増日を登録すると、ホーム画面と月間カレンダーに自動通知されます。
+          </p>
+          <div class="sub-panel">
+            <div class="grid-2" style="margin-bottom:6px;">
+              <input type="text" id="sale-store" list="store-list" placeholder="店舗名（例: イオン、ゲンキー）" />
+              <input type="text" id="sale-label" placeholder="特典内容（例: お客様感謝デー 5%OFF、ポイント5倍）" />
+            </div>
+            <div class="grid-3" style="margin-bottom:8px;">
+              <select id="sale-type" onchange="toggleSaleRuleInputs()">
+                <option value="dom">毎月指定日（例: 5,20）</option>
+                <option value="dow">毎週指定曜日</option>
+              </select>
+              <input type="text" id="sale-dom-val" placeholder="日付をカンマ区切り（例: 5,20）" />
+              <select id="sale-dow-val" style="display:none;">
+                <option value="0">毎週 日曜日</option>
+                <option value="1">毎週 月曜日</option>
+                <option value="2">毎週 火曜日</option>
+                <option value="3">毎週 水曜日</option>
+                <option value="4">毎週 木曜日</option>
+                <option value="5">毎週 金曜日</option>
+                <option value="6">毎週 土曜日</option>
+              </select>
+              <button type="button" class="btn btn-primary btn-sm" onclick="addStoreSaleRule()">特売日を追加</button>
+            </div>
+            <div id="adm-sales-list" style="font-size:0.84rem;"></div>
+          </div>
+          <button class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">特売日設定を保存</button>
+        </div>
+
+        <!-- タブ4: クレジットカード・後払い 引き落とし設定 -->
         <div id="apane-cards" class="admin-pane">
           <p style="font-size:0.82rem; color:var(--muted); margin-top:0;">
             後払い対象の支払方法ごとに「締め日（31＝末日）」と「引き落とし月・日」を設定すると、統計タブに次回の口座引き落とし予定額が自動集計されます。
@@ -1463,7 +1590,7 @@
           <button class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">引き落とし設定を保存</button>
         </div>
 
-        <!-- タブ4: 固定費・JANコードマスタ -->
+        <!-- タブ5: 固定費・JANコードマスタ -->
         <div id="apane-recurring" class="admin-pane">
           <div class="sub-panel">
             <div class="sub-panel-title">
@@ -1492,7 +1619,7 @@
           </div>
         </div>
 
-        <!-- タブ5: 店舗名・商品名の表記ゆれ一括統合 -->
+        <!-- タブ6: 店舗名・商品名の表記ゆれ一括統合 -->
         <div id="apane-merge" class="admin-pane">
           <div class="sub-panel">
             <div class="sub-panel-title"><span>店舗名の表記ゆれ一括統合</span></div>
@@ -1525,7 +1652,7 @@
           </div>
         </div>
 
-        <!-- タブ6: OCR・通知（Web Push + Discord） -->
+        <!-- タブ7: OCR・通知（Web Push + Discord） -->
         <div id="apane-ocr" class="admin-pane">
           <div class="sub-panel">
             <div class="sub-panel-title"><span>ブラウザ標準 Web Push 通知（この端末で受信）</span></div>
@@ -1580,7 +1707,7 @@
           <button class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">OCR・通知設定を保存</button>
         </div>
 
-        <!-- タブ7: システム・容量・バックアップ -->
+        <!-- タブ8: システム・容量・バックアップ -->
         <div id="apane-system" class="admin-pane">
           <div id="adm-sys-stats" class="summary-grid" style="margin-bottom:10px;"></div>
           <div id="adm-lan-urls" class="sub-panel" style="font-size:0.82rem;"></div>
@@ -1599,7 +1726,7 @@
           </div>
         </div>
 
-        <!-- タブ8: 操作履歴（監査ログ） -->
+        <!-- タブ9: 操作履歴（監査ログ） -->
         <div id="apane-audit" class="admin-pane">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
             <span style="font-size:0.82rem; color:var(--muted);">直近100件のログイン・設定変更・削除履歴</span>
@@ -1618,7 +1745,7 @@
           </div>
         </div>
 
-        <!-- タブ9: 認証・データ管理 -->
+        <!-- タブ10: 認証・データ管理 -->
         <div id="apane-data" class="admin-pane">
           <div class="sub-panel">
             <div class="sub-panel-title"><span>Webアクセス時のパスワード認証（5回失敗で5分ロック）</span></div>
@@ -1697,6 +1824,13 @@
         { id: 'qp_2', label: '🍵 自販機飲料', store: '自販機', name: 'ペットボトル飲料', amount: 160, category: '飲料・酒', paymentMethod: '電子マネー・交通系IC' },
         { id: 'qp_3', label: '🍱 ランチ', store: 'コンビニ・外食', name: '昼食代', amount: 650, category: '加工食品・冷凍', paymentMethod: 'PayPay・QR決済' }
       ],
+      shoppingTemplates: [
+        { id: 'tpl_1', title: '🥛 毎週の定番セット', items: [{ name: '牛乳 1L', qty: 1 }, { name: '卵 10個パック', qty: 1 }, { name: '食パン 6枚切り', qty: 1 }] },
+        { id: 'tpl_2', title: '🍛 カレー材料セット', items: [{ name: 'カレールウ', qty: 1 }, { name: '鶏むね肉 500g', qty: 1 }, { name: '玉ねぎ', qty: 2 }, { name: 'にんじん', qty: 1 }] }
+      ],
+      storeSales: [
+        { id: 'sale_1', store: 'イオン', type: 'dom', values: [20, 30], label: 'お客様感謝デー 5%OFF' }
+      ],
       storages: ['冷蔵', '冷凍', '常温'],
       defaultPayment: '現金',
       defaultTaxType: '内税',
@@ -1721,8 +1855,9 @@
     let editingIncomeId = null;
     let formImagePath = '';
     let selectedMonth = todayStr().slice(0, 7);
+    let selectedYear = todayStr().slice(0, 4);
+    let periodMode = 'month'; // 'month' | 'year' | 'all'
     let selectedCalDate = todayStr();
-    let showAllPeriod = false;
     let eventSource = null;
 
     // --- PC / スマホ UIモード切替 ---
@@ -1822,6 +1957,52 @@
       const itemsSum = (r.items || []).reduce((s, it) => s + calcItemSubtotal(it), 0);
       const overallDisc = Math.max(0, Number(r.overallDiscount) || 0);
       return Math.max(0, itemsSum - overallDisc);
+    }
+
+    // --- 期間フィルタ判定（月別・年別・全期間） ---
+    function matchesSelectedPeriod(dateStr) {
+      if (!dateStr) return false;
+      if (periodMode === 'all') return true;
+      if (periodMode === 'year') return dateStr.startsWith(selectedYear);
+      return dateStr.startsWith(selectedMonth);
+    }
+
+    function getPeriodLabelText() {
+      if (periodMode === 'all') return '全期間';
+      if (periodMode === 'year') return `${selectedYear}年`;
+      return selectedMonth;
+    }
+
+    function changePeriodMode(mode) {
+      periodMode = mode;
+      document.getElementById('period-mode-select').value = mode;
+      document.getElementById('stats-period-mode').value = mode;
+      renderAll();
+    }
+
+    function changePeriod(delta) {
+      if (periodMode === 'all') {
+        periodMode = 'month';
+        document.getElementById('period-mode-select').value = 'month';
+        document.getElementById('stats-period-mode').value = 'month';
+      }
+      if (periodMode === 'year') {
+        selectedYear = String(Number(selectedYear) + delta);
+      } else {
+        const [y, m] = selectedMonth.split('-').map(Number);
+        const d = new Date(y, m - 1 + delta, 1);
+        selectedMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        selectedYear = selectedMonth.slice(0, 4);
+      }
+      renderAll();
+    }
+
+    function changeCalendarMonth(delta) {
+      const [y, m] = selectedMonth.split('-').map(Number);
+      const d = new Date(y, m - 1 + delta, 1);
+      selectedMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      selectedYear = selectedMonth.slice(0, 4);
+      renderAll();
     }
 
     // --- 初期化・認証・SSE ---
@@ -1959,6 +2140,207 @@
       renderAll();
     }
 
+    // --- 店舗の特売日判定ヘルパー ---
+    function getSalesForDate(dateStr) {
+      const rules = appSettings.storeSales || [];
+      if (!dateStr || rules.length === 0) return [];
+      const dObj = new Date(dateStr + 'T00:00:00');
+      const dom = dObj.getDate();
+      const dow = dObj.getDay();
+      return rules.filter((r) => {
+        const vals = Array.isArray(r.values) ? r.values.map(Number) : [];
+        if (r.type === 'dom') return vals.includes(dom);
+        if (r.type === 'dow') return vals.includes(dow);
+        return false;
+      });
+    }
+
+    // --- AIによるメニュー候補＆不足食材ワンタップ買物追加 ---
+    async function generateAIMenuCandidates(context = 'home') {
+      const btnId = context === 'home' ? 'home-ai-menu-btn' : 'expiry-ai-menu-btn';
+      const outId = context === 'home' ? 'home-ai-menu-result' : 'recipe-result-box';
+      const btn = document.getElementById(btnId);
+      const outEl = document.getElementById(outId);
+
+      // チェックされた食材、なければ期限が近い未消費食材を上位8件ピックアップ
+      let selected = context === 'expiry' ? getSelectedExpiryIngredients() : [];
+      if (selected.length === 0) {
+        const activeItems = [];
+        receipts.forEach((r) => (r.items || []).forEach((it) => {
+          if ((it.status || 'active') === 'active' && it.expiryDate) {
+            activeItems.push(it);
+          }
+        }));
+        activeItems.sort((a, b) => a.expiryDate.localeCompare(b.expiryDate));
+        selected = [...new Set(activeItems.map((i) => i.name))].slice(0, 8);
+      }
+
+      if (selected.length === 0) {
+        showToast('冷蔵庫に賞味期限付きの未消費食材がありません');
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = '献立を作成中...';
+      outEl.style.display = 'block';
+      outEl.innerHTML = '<span style="color:var(--primary); font-weight:600;">🤖 冷蔵庫の食材から献立と不足食材を分析中...</span>';
+
+      try {
+        const res = await fetch('/api/ai-menu', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ingredients: selected })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'メニュー生成に失敗しました');
+
+        const menus = data.menus || [];
+        if (menus.length === 0) {
+          outEl.textContent = data.text || '献立を提案できませんでした。';
+          return;
+        }
+
+        outEl.innerHTML = `
+          <div style="font-size:0.76rem; color:var(--muted); margin-bottom:8px;">
+            対象食材: <strong>${esc(selected.join('・'))}</strong>（${esc(data.source || 'AI献立')}）
+          </div>
+          ${menus.map((m) => `
+            <div class="menu-card-item">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:4px; margin-bottom:4px;">
+                <strong style="font-size:0.94rem; color:var(--primary);">🍽️ ${esc(m.title)}</strong>
+                <span class="badge badge-gray">${esc(m.time || '約15分')}</span>
+              </div>
+              <div style="font-size:0.82rem; margin-bottom:6px;">${esc(m.description)}</div>
+              ${Array.isArray(m.missingItems) && m.missingItems.length > 0 ? `
+                <div style="display:flex; align-items:center; flex-wrap:wrap; gap:4px; font-size:0.78rem;">
+                  <span style="color:var(--muted);">買い足し候補:</span>
+                  ${m.missingItems.map((mi) => `
+                    <button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px; font-size:0.74rem;"
+                      onclick="quickAddSingleShopping('${esc(mi)}')">＋ ${esc(mi)}</button>
+                  `).join('')}
+                </div>
+              ` : '<span class="badge badge-ok">今ある食材だけで作れます！</span>'}
+            </div>
+          `).join('')}
+        `;
+      } catch (err) {
+        outEl.textContent = `エラー: ${err.message}`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = context === 'home' ? '🤖 在庫から献立を3案提案' : '🤖 AIでメニュー候補＆不足食材を提案';
+      }
+    }
+
+    async function quickAddSingleShopping(name) {
+      const hist = getProductStatsMap().get(name);
+      await fetch('/api/shopping', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name,
+          category: hist?.category || '生鮮・精肉・鮮魚',
+          storage: hist?.storage || '冷蔵',
+          qty: 1
+        })
+      });
+      showToast(`「${name}」を買い物リストに追加しました`);
+    }
+
+    // --- AI家計診断＆節約アドバイス ---
+    async function runAIDiagnosis() {
+      const btn = document.getElementById('btn-ai-diagnose');
+      const card = document.getElementById('ai-diagnosis-card');
+      const box = document.getElementById('ai-diagnosis-box');
+
+      btn.disabled = true;
+      btn.textContent = '診断レポート作成中...';
+      card.style.display = 'block';
+      box.textContent = '収支バランス・先月比較・廃棄傾向を分析しています...';
+
+      try {
+        const targetYm = periodMode === 'year' ? selectedYear : selectedMonth;
+        const res = await fetch('/api/ai-diagnose', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ period: targetYm, mode: periodMode })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'AI診断に失敗しました');
+        box.textContent = data.report;
+      } catch (err) {
+        box.textContent = `エラー: ${err.message}`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🤖 AI家計診断＆節約アドバイス';
+      }
+    }
+
+    // --- 定例買い物テンプレート（よく買うセット） ---
+    function renderShoppingTemplates() {
+      const grid = document.getElementById('shopping-templates-grid');
+      if (!grid) return;
+      const list = appSettings.shoppingTemplates || [];
+      if (list.length === 0) {
+        grid.innerHTML = '<span style="font-size:0.8rem; color:var(--muted);">テンプレート未登録（下の「現在の未購入リストをセット保存」または管理画面から作成できます）</span>';
+        return;
+      }
+      grid.innerHTML = list.map((tpl) => `
+        <button type="button" class="preset-btn" onclick="applyShoppingTemplate('${esc(tpl.id)}')"
+          title="${esc((tpl.items || []).map((i) => `${i.name}×${i.qty}`).join('、'))}">
+          <span>${esc(tpl.title)}</span>
+          <span class="p-price">(${(tpl.items || []).length}点)</span>
+        </button>
+      `).join('');
+    }
+
+    async function applyShoppingTemplate(tplId) {
+      const tpl = (appSettings.shoppingTemplates || []).find((x) => x.id === tplId);
+      if (!tpl || !Array.isArray(tpl.items)) return;
+      const prodMap = getProductStatsMap();
+
+      for (const it of tpl.items) {
+        const hist = prodMap.get(it.name);
+        await fetch('/api/shopping', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: it.name,
+            qty: Math.max(1, Number(it.qty) || 1),
+            category: hist?.category || appSettings.categories[0] || 'その他',
+            storage: hist?.storage || '冷蔵'
+          })
+        });
+      }
+      showToast(`「${tpl.title}」の${tpl.items.length}点を買い物リストに追加しました`);
+    }
+
+    async function saveCurrentShoppingAsTemplate() {
+      const active = shoppingList.filter((s) => !s.checked);
+      if (active.length === 0) return showToast('未購入の買い物リストが空です');
+      const titleInput = document.getElementById('s-note').value.trim() || `定番セット (${todayStr().slice(5)})`;
+
+      if (!isAdminUnlocked) {
+        showToast('テンプレートの保存には管理画面のロック解除が必要です');
+        openAdminModal();
+        return;
+      }
+
+      const nextTemplates = [...(appSettings.shoppingTemplates || []), {
+        id: `tpl_${Date.now()}`,
+        title: `📋 ${titleInput}`,
+        items: active.map((s) => ({ name: s.name, qty: s.qty }))
+      }];
+
+      await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ shoppingTemplates: nextTemplates })
+      });
+      await loadSettings();
+      renderShoppingTemplates();
+      showToast(`「${titleInput}」を定例セットに保存しました`);
+    }
+
     // --- 期限・在庫サブタブ切替 ---
     function switchExpirySubMode(mode) {
       const isExp = mode === 'expiry';
@@ -2000,9 +2382,8 @@
     }
 
     async function deleteStockItem(id) {
-      if (!confirm('この常備品ストックを削除しますか？')) return;
       await fetch(`/api/stocks/${id}`, { method: 'DELETE' });
-      showToast('削除しました');
+      showToast('常備品ストックを削除しました');
     }
 
     async function addStockToShopping(name, category, note) {
@@ -2096,16 +2477,7 @@
       showToast(`${delta >= 0 ? '+' : ''}${yen(delta)} を反映しました`);
     }
 
-    async function promptCustomSavings(id, title) {
-      const raw = prompt(`「${title}」に追加する積立金額（円）を入力してください（マイナスで減額も可）:`);
-      if (raw === null) return;
-      const num = Math.round(Number(raw));
-      if (!num || isNaN(num)) return showToast('有効な数値を入力してください');
-      await addSavingsAmount(id, num);
-    }
-
     async function deleteSavingsGoal(id) {
-      if (!confirm('この貯金目標を削除しますか？')) return;
       await fetch(`/api/goals/${id}`, { method: 'DELETE' });
       showToast('貯金目標を削除しました');
     }
@@ -2143,10 +2515,10 @@
             <div class="bar-track" style="height:10px; margin-bottom:8px;">
               <div class="bar-fill" style="width:${pct}%; background:${achieved ? 'var(--success)' : 'var(--primary)'};"></div>
             </div>
-            <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+            <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; align-items:center;">
               <button type="button" class="btn btn-outline btn-sm" onclick="addSavingsAmount('${g.id}', 1000)">+¥1,000</button>
               <button type="button" class="btn btn-outline btn-sm" onclick="addSavingsAmount('${g.id}', 5000)">+¥5,000</button>
-              <button type="button" class="btn btn-primary btn-sm" onclick="promptCustomSavings('${g.id}', '${esc(g.title)}')">金額指定</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="addSavingsAmount('${g.id}', 10000)">+¥10,000</button>
               <button type="button" class="btn btn-danger btn-sm" onclick="deleteSavingsGoal('${g.id}')">削除</button>
             </div>
           </div>`;
@@ -2196,7 +2568,7 @@
     function renderQuickPresets() {
       const presets = appSettings.quickPresets || [];
       const html = presets.length === 0
-        ? '<span style="font-size:0.8rem; color:var(--muted);">定型支出は未登録です（管理画面の「定型支出ボタン」から追加できます）</span>'
+        ? '<span style="font-size:0.8rem; color:var(--muted);">定型支出は未登録です（管理画面の「定型支出・買物セット」から追加できます）</span>'
         : presets.map((p) => `
             <button type="button" class="preset-btn" onclick="triggerQuickPreset('${esc(p.id)}')" title="${esc(p.store)} / ${esc(p.paymentMethod)}">
               <span>${esc(p.label)}</span>
@@ -2252,6 +2624,19 @@
       const today = todayStr();
       const thisYm = today.slice(0, 7);
       const warnDays = Number(appSettings.expiryWarnDays) || 3;
+
+      // 特売日バナー
+      const todaySales = getSalesForDate(today);
+      const saleBanner = document.getElementById('home-sale-banner');
+      if (todaySales.length > 0) {
+        saleBanner.style.display = 'flex';
+        saleBanner.innerHTML = `
+          <span>🏷️ 本日（${today}）の特売・ポイントデー: ${todaySales.map((s) => `【${esc(s.store)}】${esc(s.label)}`).join(' ／ ')}</span>
+          <button type="button" class="btn btn-outline btn-sm" onclick="switchTab('shopping')">買物リスト確認</button>
+        `;
+      } else {
+        saleBanner.style.display = 'none';
+      }
 
       const monthSpend = receipts
         .filter((r) => (r.date || '').startsWith(thisYm))
@@ -2533,7 +2918,6 @@
     }
 
     async function deleteIncome(id) {
-      if (!confirm('この収入記録を削除しますか？')) return;
       await fetch(`/api/incomes/${id}`, { method: 'DELETE' });
       showToast('収入を削除しました');
     }
@@ -3201,21 +3585,11 @@
     }
 
     async function deleteReceipt(id) {
-      if (!confirm('このレシートを削除しますか？')) return;
       await fetch(`/api/receipts/${id}`, { method: 'DELETE' });
-      showToast('削除しました');
+      showToast('レシートを削除しました');
     }
 
-    // --- 履歴＆月次収支バランス＆月間予算（全体＋カテゴリ別個別予算） ---
-    function changeMonth(delta) {
-      showAllPeriod = false;
-      const [y, m] = selectedMonth.split('-').map(Number);
-      const d = new Date(y, m - 1 + delta, 1);
-      selectedMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-      renderAll();
-    }
-    function toggleAllPeriod() { showAllPeriod = !showAllPeriod; renderAll(); }
-
+    // --- 履歴＆月次/年間収支バランス＆月間予算 ---
     function formatTaxBlock(r) {
       const hasAnyTax = [r.tax8Base, r.tax8Amount, r.tax10Base, r.tax10Amount].some((v) => v !== '' && v !== null && v !== undefined);
       if (!hasAnyTax) return '';
@@ -3237,18 +3611,18 @@
     }
 
     function renderHistory() {
-      document.getElementById('history-month-label').textContent = showAllPeriod ? '全期間' : selectedMonth;
-      document.getElementById('all-period-btn').textContent = showAllPeriod ? '月別に戻す' : '全期間';
+      document.getElementById('history-month-label').textContent = getPeriodLabelText();
+      document.getElementById('period-mode-select').value = periodMode;
 
       const payer = document.getElementById('h-payer').value;
 
       const periodReceipts = receipts.filter((r) => {
-        if (!showAllPeriod && !(r.date || '').startsWith(selectedMonth)) return false;
+        if (!matchesSelectedPeriod(r.date)) return false;
         if (payer && (r.payer || '自分') !== payer) return false;
         return true;
       });
       const periodIncomes = incomes.filter((inc) => {
-        if (!showAllPeriod && !(inc.date || '').startsWith(selectedMonth)) return false;
+        if (!matchesSelectedPeriod(inc.date)) return false;
         if (payer && (inc.receiver || '自分') !== payer) return false;
         return true;
       });
@@ -3258,8 +3632,8 @@
       const netBalance = periodIncomeTotal - periodExpenseTotal;
 
       document.getElementById('balance-summary').innerHTML = `
-        <div class="stat-card"><div class="label">期間収入</div><div class="val" style="color:var(--success)">+${yen(periodIncomeTotal)}</div></div>
-        <div class="stat-card"><div class="label">期間支出</div><div class="val" style="color:var(--primary)">-${yen(periodExpenseTotal)}</div></div>
+        <div class="stat-card"><div class="label">${getPeriodLabelText()} 収入</div><div class="val" style="color:var(--success)">+${yen(periodIncomeTotal)}</div></div>
+        <div class="stat-card"><div class="label">${getPeriodLabelText()} 支出</div><div class="val" style="color:var(--primary)">-${yen(periodExpenseTotal)}</div></div>
         <div class="stat-card"><div class="label">収支バランス</div><div class="val" style="color:${netBalance >= 0 ? 'var(--success)' : 'var(--danger)'}">${netBalance >= 0 ? '+' : ''}${yen(netBalance)}</div></div>
       `;
 
@@ -3293,7 +3667,7 @@
       const catBudgets = appSettings.categoryBudgets || {};
       const budgetEntries = Object.entries(catBudgets).filter(([, limit]) => Number(limit) > 0);
 
-      if (!showAllPeriod && (budget > 0 || budgetEntries.length > 0)) {
+      if (periodMode === 'month' && (budget > 0 || budgetEntries.length > 0)) {
         const monthReceipts = receipts.filter((r) => (r.date || '').startsWith(selectedMonth));
 
         let mainBudgetHtml = '';
@@ -3444,7 +3818,7 @@
         </div>`).join('');
     }
 
-    // --- 月間カレンダー ---
+    // --- 月間カレンダー（特売日・収入・支出・賞味期限） ---
     function renderCalendar() {
       document.getElementById('cal-month-label').textContent = selectedMonth;
       const [y, m] = selectedMonth.split('-').map(Number);
@@ -3483,11 +3857,15 @@
         const incAmt = incomeByDate[dateStr] || 0;
         const sp = spendByDate[dateStr] || 0;
         const exps = expiryByDate[dateStr] || [];
+        const sales = getSalesForDate(dateStr);
         const cls = ['cal-cell', dateStr === today ? 'today' : '', dateStr === selectedCalDate ? 'selected' : ''].filter(Boolean).join(' ');
 
         html += `
           <div class="${cls}" onclick="selectCalDay('${dateStr}')">
-            <div class="cal-day-num">${day}</div>
+            <div class="cal-day-num">
+              <span>${day}</span>
+              ${sales.length > 0 ? `<span class="cal-sale">🏷️${sales.length}</span>` : ''}
+            </div>
             <div>
               ${incAmt > 0 ? `<div class="cal-inc">+${yen(incAmt)}</div>` : ''}
               ${sp > 0 ? `<div class="cal-spend">-${yen(sp)}</div>` : ''}
@@ -3503,6 +3881,7 @@
 
     function renderCalendarDayDetail() {
       const el = document.getElementById('cal-day-detail');
+      const daySales = getSalesForDate(selectedCalDate);
       const dayIncomes = incomes.filter((i) => i.date === selectedCalDate);
       const dayReceipts = receipts.filter((r) => r.date === selectedCalDate);
       const dayExpiries = [];
@@ -3512,6 +3891,11 @@
 
       el.innerHTML = `
         <h2 style="margin-bottom:8px;">${esc(selectedCalDate)} の記録</h2>
+        ${daySales.length > 0 ? `
+          <div style="margin-bottom:10px; padding:8px 10px; background:#fef3c7; border-radius:6px; color:#92400e; font-size:0.84rem;">
+            <strong>🏷️ この日の特売・ポイントデー:</strong>
+            ${daySales.map((s) => `<div>・<strong>${esc(s.store)}</strong>: ${esc(s.label)}</div>`).join('')}
+          </div>` : ''}
         ${dayIncomes.length > 0 ? `
           <div style="margin-bottom:10px;">
             <strong style="font-size:0.86rem; color:var(--success);">収入（${dayIncomes.length}件）</strong>
@@ -3544,7 +3928,7 @@
       `;
     }
 
-    // --- 賞味期限 ＆ 残り個数（部分消費） ＆ レシピ提案 ---
+    // --- 賞味期限 ＆ 残り個数（部分消費） ＆ レシピ検索 ---
     async function consumeOneItem(receiptId, itemId) {
       const res = await fetch(`/api/receipts/${receiptId}/items/${itemId}`, {
         method: 'PATCH',
@@ -3585,23 +3969,6 @@
         ? `https://cookpad.com/jp/search/${q}`
         : `https://www.google.com/search?q=${encodeURIComponent(list.join(' ') + ' レシピ')}`;
       window.open(url, '_blank', 'noopener');
-    }
-
-    async function requestRecipeSuggestion() {
-      const list = getSelectedExpiryIngredients();
-      if (list.length === 0) return showToast('提案に使いたい食材にチェックを入れてください');
-      const box = document.getElementById('recipe-result-box');
-      box.style.display = 'block';
-      box.textContent = '献立を作成中...';
-
-      const res = await fetch('/api/recipe-suggest', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ingredients: list })
-      });
-      const json = await res.json();
-      if (!res.ok) { box.textContent = json.error || '提案に失敗しました'; return; }
-      box.textContent = `【${json.source}】\n${json.text}`;
     }
 
     function renderExpiry() {
@@ -3741,6 +4108,7 @@
     }
 
     function renderShopping() {
+      renderShoppingTemplates();
       const el = document.getElementById('shopping-list');
       if (shoppingList.length === 0) {
         el.innerHTML = '<p style="text-align:center; color:var(--muted); margin:8px 0;">買い物リストは空です</p>';
@@ -3896,8 +4264,11 @@
     }
 
     function renderStats() {
-      const target = receipts.filter((r) => showAllPeriod || (r.date || '').startsWith(selectedMonth));
-      const targetIncomes = incomes.filter((i) => showAllPeriod || (i.date || '').startsWith(selectedMonth));
+      document.getElementById('stats-period-label').textContent = getPeriodLabelText();
+      document.getElementById('stats-period-mode').value = periodMode;
+
+      const target = receipts.filter((r) => matchesSelectedPeriod(r.date));
+      const targetIncomes = incomes.filter((i) => matchesSelectedPeriod(i.date));
 
       const incSum = targetIncomes.reduce((s, i) => s + (Number(i.amount) || 0), 0);
       const expSum = target.reduce((s, r) => s + getReceiptTotal(r), 0);
@@ -3936,7 +4307,7 @@
       const rate = consumed + wasted > 0 ? Math.round((consumed / (consumed + wasted)) * 100) : 100;
 
       document.getElementById('stats-summary').innerHTML = `
-        <div class="stat-card"><div class="label">対象期間</div><div class="val" style="font-size:1rem;">${showAllPeriod ? '全期間' : selectedMonth}</div></div>
+        <div class="stat-card"><div class="label">対象期間</div><div class="val" style="font-size:1rem;">${getPeriodLabelText()}</div></div>
         <div class="stat-card"><div class="label">収支差額</div><div class="val" style="color:${netSum >= 0 ? 'var(--success)' : 'var(--danger)'}">${netSum >= 0 ? '+' : ''}${yen(netSum)}</div></div>
         <div class="stat-card"><div class="label">食材消費率</div><div class="val" style="color:var(--success)">${rate}%</div></div>
         <div class="stat-card"><div class="label">廃棄損失額</div><div class="val" style="color:var(--danger)">${yen(wastedAmt)} (${wasted}点)</div></div>
@@ -4100,7 +4471,7 @@
       showToast('Web Push通知を有効にしました');
     }
 
-    // --- 管理画面・認証・プリセット・固定費・監査ログ ---
+    // --- 管理画面・認証・特売日・買物セット・固定費・監査ログ ---
     async function openAdminModal() {
       document.getElementById('admin-modal').classList.add('open');
       document.getElementById('admin-lock-msg').textContent = '';
@@ -4189,7 +4560,6 @@
     }
 
     async function clearAuditLogs() {
-      if (!confirm('監査ログをすべて消去しますか？')) return;
       await fetch('/api/admin/audit-logs', { method: 'DELETE' });
       await loadAuditLogs();
       showToast('監査ログを消去しました');
@@ -4282,6 +4652,17 @@
               <span><strong>${esc(p.label)}</strong> ${yen(p.amount)} <span style="color:var(--muted);">(${esc(p.store)} / ${esc(p.paymentMethod)})</span></span>
               <button type="button" class="btn btn-danger btn-sm" onclick="removeQuickPresetItem(${idx})">削除</button>
             </div>`).join('');
+
+      // 定例買い物テンプレート一覧
+      const tpls = adminDraft?.shoppingTemplates || [];
+      const tplEl = document.getElementById('adm-template-list');
+      tplEl.innerHTML = tpls.length === 0
+        ? '<p style="color:var(--muted); margin:4px 0;">定例買い物セットはまだありません</p>'
+        : tpls.map((t, idx) => `
+            <div class="line-row" style="padding:5px 0;">
+              <span><strong>${esc(t.title)}</strong> <span style="color:var(--muted); font-size:0.78rem;">(${(t.items || []).map((i) => esc(i.name)).join('、')})</span></span>
+              <button type="button" class="btn btn-danger btn-sm" onclick="removeShoppingTemplate(${idx})">削除</button>
+            </div>`).join('');
     }
 
     function addQuickPresetItem() {
@@ -4311,6 +4692,96 @@
       if (!adminDraft || !Array.isArray(adminDraft.quickPresets)) return;
       adminDraft.quickPresets.splice(idx, 1);
       renderQuickPresetsEditor();
+    }
+
+    function addShoppingTemplateFromAdmin() {
+      if (!adminDraft) return;
+      const title = document.getElementById('tpl-title').value.trim();
+      const rawItems = document.getElementById('tpl-items').value.trim();
+      if (!title || !rawItems) return showToast('セット名と商品名を入力してください');
+
+      const items = rawItems.split(/[、,]/).map((s) => s.trim()).filter(Boolean).map((name) => ({ name, qty: 1 }));
+      if (items.length === 0) return showToast('有効な商品名を入力してください');
+
+      if (!Array.isArray(adminDraft.shoppingTemplates)) adminDraft.shoppingTemplates = [];
+      adminDraft.shoppingTemplates.push({
+        id: `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        title,
+        items
+      });
+      document.getElementById('tpl-title').value = '';
+      document.getElementById('tpl-items').value = '';
+      renderQuickPresetsEditor();
+    }
+
+    function removeShoppingTemplate(idx) {
+      if (!adminDraft || !Array.isArray(adminDraft.shoppingTemplates)) return;
+      adminDraft.shoppingTemplates.splice(idx, 1);
+      renderQuickPresetsEditor();
+    }
+
+    // --- 店舗特売日ルール編集 ---
+    function toggleSaleRuleInputs() {
+      const type = document.getElementById('sale-type').value;
+      document.getElementById('sale-dom-val').style.display = type === 'dom' ? 'block' : 'none';
+      document.getElementById('sale-dow-val').style.display = type === 'dow' ? 'block' : 'none';
+    }
+
+    function renderStoreSalesEditor() {
+      const list = adminDraft?.storeSales || [];
+      const el = document.getElementById('adm-sales-list');
+      const dows = ['日', '月', '火', '水', '木', '金', '土'];
+
+      el.innerHTML = list.length === 0
+        ? '<p style="color:var(--muted); margin:4px 0;">登録された特売日はありません</p>'
+        : list.map((s, idx) => {
+            const cond = s.type === 'dom'
+              ? `毎月 ${(s.values || []).join('・')}日`
+              : `毎週 ${(s.values || []).map((v) => dows[v] + '曜').join('・')}`;
+            return `
+              <div class="line-row" style="padding:5px 0;">
+                <span><strong>${esc(s.store)}</strong>（${cond}）: ${esc(s.label)}</span>
+                <button type="button" class="btn btn-danger btn-sm" onclick="removeStoreSaleRule(${idx})">削除</button>
+              </div>`;
+          }).join('');
+    }
+
+    function addStoreSaleRule() {
+      if (!adminDraft) return;
+      const store = document.getElementById('sale-store').value.trim();
+      const label = document.getElementById('sale-label').value.trim();
+      const type = document.getElementById('sale-type').value;
+      if (!store || !label) return showToast('店舗名と特典内容を入力してください');
+
+      let values = [];
+      if (type === 'dom') {
+        values = document.getElementById('sale-dom-val').value
+          .split(/[,、\s]+/)
+          .map((n) => Math.round(Number(n)))
+          .filter((n) => n >= 1 && n <= 31);
+        if (values.length === 0) return showToast('1〜31の日付を入力してください（例: 5,20）');
+      } else {
+        values = [Number(document.getElementById('sale-dow-val').value)];
+      }
+
+      if (!Array.isArray(adminDraft.storeSales)) adminDraft.storeSales = [];
+      adminDraft.storeSales.push({
+        id: `sale_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        store,
+        type,
+        values,
+        label
+      });
+      document.getElementById('sale-store').value = '';
+      document.getElementById('sale-label').value = '';
+      document.getElementById('sale-dom-val').value = '';
+      renderStoreSalesEditor();
+    }
+
+    function removeStoreSaleRule(idx) {
+      if (!adminDraft || !Array.isArray(adminDraft.storeSales)) return;
+      adminDraft.storeSales.splice(idx, 1);
+      renderStoreSalesEditor();
     }
 
     function renderCardSchedulesEditor() {
@@ -4393,6 +4864,7 @@
       renderSortableTagList('adm-pay-tags', 'paymentMethods');
 
       renderQuickPresetsEditor();
+      renderStoreSalesEditor();
       renderCardSchedulesEditor();
       renderCategoryBudgetsEditor();
 
@@ -4534,6 +5006,8 @@
         paymentMethods: adminDraft.paymentMethods,
         paymentSchedules: readCardSchedulesFromEditor(),
         quickPresets: adminDraft.quickPresets || [],
+        shoppingTemplates: adminDraft.shoppingTemplates || [],
+        storeSales: adminDraft.storeSales || [],
         defaultPayment: document.getElementById('adm-def-payment').value,
         defaultTaxType: document.getElementById('adm-def-tax').value,
         expiryWarnDays: Number(document.getElementById('adm-warn-days').value) || 3,
@@ -4587,7 +5061,6 @@
       const fromStore = document.getElementById('adm-merge-from').value;
       const toStore = document.getElementById('adm-merge-to').value.trim();
       if (!fromStore || !toStore) return showToast('統合元と統合先の店舗名を指定してください');
-      if (!confirm(`「${fromStore}」のレシートをすべて「${toStore}」に統合しますか？`)) return;
 
       const res = await fetch('/api/admin/merge-stores', {
         method: 'POST',
@@ -4605,7 +5078,6 @@
       const fromName = document.getElementById('adm-item-merge-from').value;
       const toName = document.getElementById('adm-item-merge-to').value.trim();
       if (!fromName || !toName) return showToast('統合元と統合先の商品名を指定してください');
-      if (!confirm(`「${fromName}」の履歴をすべて「${toName}」に統合しますか？`)) return;
 
       const res = await fetch('/api/admin/merge-items', {
         method: 'POST',
@@ -4791,7 +5263,6 @@
     }
 
     async function resetAllData() {
-      if (!confirm('サーバー上の全レシート・全収入データを削除します。よろしいですか？')) return;
       const res = await fetch('/api/receipts', { method: 'DELETE' });
       if (res.ok) showToast('全データを削除しました');
     }

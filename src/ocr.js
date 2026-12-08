@@ -274,7 +274,7 @@ async function recognizeReceipt(filePath, preferredEngine = 'auto', options = {}
   return parseWithTransformersJS(filePath, options);
 }
 
-// --- 期限間近食材からの使い切りレシピ提案 ---
+// --- テキスト形式のクイックレシピ提案 ---
 async function suggestRecipes(ingredients = []) {
   const cleanList = ingredients.map((s) => String(s || '').trim()).filter(Boolean);
   if (cleanList.length === 0) {
@@ -313,4 +313,164 @@ async function suggestRecipes(ingredients = []) {
   return { source: 'クイック献立提案', text };
 }
 
-module.exports = { recognizeReceipt, suggestRecipes };
+// --- AIによるメニュー候補（主菜・副菜＋買い足し食材抽出） ---
+async function generateMenuCandidates(ingredients = []) {
+  const cleanList = ingredients.map((s) => String(s || '').trim()).filter(Boolean);
+  if (cleanList.length === 0) {
+    throw new Error('対象となる食材がありません');
+  }
+
+  if (tfModel && tfProcessor) {
+    try {
+      const prompt = `冷蔵庫にある次の食材を優先的に使い切る家庭料理のメニュー候補を3つ考え、以下のJSON形式のみを出力してください。
+食材: ${cleanList.join('、')}
+{
+  "menus": [
+    {
+      "title": "料理名（主菜＋副菜など）",
+      "time": "調理時間（例: 約15分）",
+      "description": "使用する食材と簡単な作り方・味付けのポイント",
+      "missingItems": ["買い足すとさらに美味しくなる食材1", "食材2"]
+    }
+  ]
+}`;
+      const messages = [{ role: 'user', content: [{ type: 'text', text: prompt }] }];
+      const chatText = tfProcessor.apply_chat_template(messages, { add_generation_prompt: true });
+      const inputs = await tfProcessor(chatText);
+      const generatedIds = await tfModel.generate({ ...inputs, max_new_tokens: 768, do_sample: false });
+      const promptLen = inputs.input_ids.dims.at(-1);
+      const trimmedIds = generatedIds.slice(null, [promptLen, null]);
+      const rawOutput = tfProcessor.batch_decode(trimmedIds, { skip_special_tokens: true })[0] || '';
+      const match = rawOutput.match(/\{[\s\S]*\}/);
+      if (match) {
+        const parsed = JSON.parse(match[0]);
+        if (Array.isArray(parsed.menus) && parsed.menus.length > 0) {
+          return { source: 'ローカルAI (Qwen2.5-VL)', menus: parsed.menus };
+        }
+      }
+    } catch (e) {
+      console.warn('[AI Menu Fallback]', e.message);
+    }
+  }
+
+  const mainItem = cleanList[0];
+  const secondItem = cleanList[1] || cleanList[0];
+  const allJoined = cleanList.slice(0, 4).join('・');
+
+  const menus = [
+    {
+      title: `${allJoined}の甘辛スタミナ炒め`,
+      time: '約12分',
+      description: `冷蔵庫の「${allJoined}」を食べやすい大きさに切り、ごま油で炒めて醤油・みりん・砂糖（または焼肉のタレ）で絡めるメインおかずです。`,
+      missingItems: ['キャベツ', 'もやし']
+    },
+    {
+      title: `${mainItem}と${secondItem}の具だくさん味噌汁（または中華スープ）`,
+      time: '約10分',
+      description: `余りがちな「${mainItem}」と「${secondItem}」を一口大にして煮込むだけ。汁物にすることで野菜やタンパク質を一度に無理なく消費できます。`,
+      missingItems: ['豆腐', '長ねぎ']
+    },
+    {
+      title: `${mainItem}のふんわり卵とじ丼 / チーズ焼き`,
+      time: '約15分',
+      description: `「${mainItem}」をめんつゆでさっと煮て溶き卵でとじるか、耐熱皿に並べてチーズをのせトースターで焼き目をつける時短メニューです。`,
+      missingItems: ['卵', 'ピザ用チーズ']
+    }
+  ];
+
+  return { source: 'スマート献立提案', menus };
+}
+
+// --- AIによる家計診断＆節約アドバイス ---
+async function diagnoseHousehold({ period, mode, receipts = [], incomes = [], settings = {} }) {
+  const matchPeriod = (d) => {
+    if (!d) return false;
+    if (mode === 'all') return true;
+    return d.startsWith(period);
+  };
+
+  const calcSub = (it) => {
+    const base = Math.max(1, Number(it.qty) || 1) * Math.max(0, Number(it.unitPrice) || 0);
+    const disc = Math.max(0, Number(it.discountVal) || 0);
+    const after = it.discountType === 'percent' ? Math.round(base * (1 - Math.min(100, disc) / 100)) : Math.max(0, base - disc);
+    if (it.taxMode === 'ex8') return Math.floor(after * 1.08);
+    if (it.taxMode === 'ex10') return Math.floor(after * 1.10);
+    return after;
+  };
+
+  const getTot = (r) => {
+    if (r.manualTotal !== '' && r.manualTotal !== null && r.manualTotal !== undefined && !isNaN(Number(r.manualTotal))) {
+      return Number(r.manualTotal);
+    }
+    const s = (r.items || []).reduce((acc, it) => acc + calcSub(it), 0);
+    return Math.max(0, s - (Math.max(0, Number(r.overallDiscount) || 0)));
+  };
+
+  const targetReceipts = receipts.filter((r) => matchPeriod(r.date));
+  const targetIncomes = incomes.filter((i) => matchPeriod(i.date));
+
+  const totalIncome = targetIncomes.reduce((s, i) => s + (Number(i.amount) || 0), 0);
+  const totalExpense = targetReceipts.reduce((s, r) => s + getTot(r), 0);
+  const balance = totalIncome - totalExpense;
+
+  const catTotals = {};
+  let wastedAmt = 0;
+  let wastedCount = 0;
+  const wastedNames = {};
+
+  targetReceipts.forEach((r) => {
+    (r.items || []).forEach((it) => {
+      const sub = calcSub(it);
+      const cat = it.category || 'その他';
+      catTotals[cat] = (catTotals[cat] || 0) + sub;
+      if (it.status === 'wasted') {
+        wastedAmt += sub;
+        wastedCount += 1;
+        wastedNames[it.name] = (wastedNames[it.name] || 0) + 1;
+      }
+    });
+  });
+
+  const sortedCats = Object.entries(catTotals).sort((a, b) => b[1] - a[1]);
+  const topCat = sortedCats[0];
+  const budget = Number(settings.monthlyBudget) || 0;
+
+  let prevDiffText = '';
+  if (mode === 'month' && /^\d{4}-\d{2}$/.test(period)) {
+    const [y, m] = period.split('-').map(Number);
+    const prevD = new Date(y, m - 2, 1);
+    const prevYm = `${prevD.getFullYear()}-${String(prevD.getMonth() + 1).padStart(2, '0')}`;
+    const prevSpend = receipts.filter((r) => (r.date || '').startsWith(prevYm)).reduce((s, r) => s + getTot(r), 0);
+    if (prevSpend > 0) {
+      const diff = totalExpense - prevSpend;
+      prevDiffText = `・前月（${prevYm}）比: ${diff >= 0 ? `+¥${diff.toLocaleString()}（増加傾向）` : `-¥${Math.abs(diff).toLocaleString()}（節約達成）`}`;
+    }
+  }
+
+  const lines = [
+    `【${mode === 'all' ? '全期間' : period} 家計診断サマリー】`,
+    `・総収入: ¥${totalIncome.toLocaleString()} ／ 総支出: ¥${totalExpense.toLocaleString()}（収支差額: ${balance >= 0 ? '+' : ''}¥${balance.toLocaleString()}）`,
+    prevDiffText,
+    mode === 'month' && budget > 0
+      ? `・月間予算（¥${budget.toLocaleString()}）に対して: ${totalExpense <= budget ? `残り ¥${(budget - totalExpense).toLocaleString()} の黒字ペースです。` : `¥${(totalExpense - budget).toLocaleString()} 予算を超過しています。`}`
+      : '',
+    '',
+    '【支出傾向と節約ポイント】',
+    topCat
+      ? `1. 最大の支出カテゴリは「${topCat[0]}」（¥${topCat[1].toLocaleString()} / 全体の${totalExpense > 0 ? Math.round((topCat[1] / totalExpense) * 100) : 0}%）です。底値トラッカーで最安店舗を確認しながらまとめ買いすると効果的です。`
+      : '1. まだ支出データが少ないため、まずはレシート登録を続けて傾向を把握しましょう。',
+    wastedCount > 0
+      ? `2. 食品廃棄ロスが ${wastedCount}点（¥${wastedAmt.toLocaleString()}）発生しています。特に「${Object.keys(wastedNames).slice(0, 3).join('・')}」は購入量を減らすか冷凍保存をご活用ください。`
+      : '2. 食品廃棄ロスはゼロです！食材を無駄なく使い切れており素晴らしい管理状態です。',
+    '3. 定例買い物テンプレートや店舗の特売日通知を活用することで、衝動買いを防ぎつつポイント還元を最大化できます。'
+  ].filter((l, i, arr) => l !== '' || (i > 0 && arr[i - 1] !== ''));
+
+  return { report: lines.join('\n') };
+}
+
+module.exports = {
+  recognizeReceipt,
+  suggestRecipes,
+  generateMenuCandidates,
+  diagnoseHousehold
+};

@@ -8,7 +8,12 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { recognizeReceipt, suggestRecipes } = require('./ocr');
+const {
+  recognizeReceipt,
+  suggestRecipes,
+  generateMenuCandidates,
+  diagnoseHousehold
+} = require('./ocr');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -18,7 +23,7 @@ const NOTIFY_CRON = process.env.NOTIFY_CRON || '0 8 * * *';
 const BACKUP_CRON = process.env.BACKUP_CRON || '0 3 * * *';
 
 const MAX_LOGIN_ATTEMPTS = 5;
-const LOCK_DURATION_MS = 5 * 60 * 1000;
+const LOCK_DURATION_MS = 5 * 60 * 1000; // 5分間ロック
 
 const DATA_DIR = path.join(__dirname, 'data');
 const UPLOAD_DIR = path.join(__dirname, 'uploads');
@@ -161,7 +166,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_incomes_date ON incomes(date);
 `);
 
-// 既存DBマイグレーション
+// --- 既存DBマイグレーション ---
 function ensureColumns(table, cols) {
   const existing = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
   for (const [col, def] of cols) {
@@ -182,6 +187,7 @@ ensureColumns('receipts', [
   ['tax10_base', 'INTEGER'],
   ['tax10_amount', 'INTEGER']
 ]);
+
 ensureColumns('items', [
   ['jan_code', "TEXT DEFAULT ''"],
   ['remaining_qty', 'INTEGER']
@@ -193,7 +199,7 @@ ensureColumns('shopping_list', [
   ['note', "TEXT DEFAULT ''"]
 ]);
 
-// --- 日時・IP・監査ログ・レート制限 ---
+// --- 日時・IP・監査ログ・ブルートフォース対策 ---
 function getNowJSTStr() {
   const d = new Date(Date.now() + 9 * 3600 * 1000);
   return d.toISOString().replace('T', ' ').slice(0, 19);
@@ -263,7 +269,10 @@ const DEFAULT_SETTINGS = {
   adminPassword: ENV_ADMIN_PASSWORD,
   payers: ['自分'],
   defaultPayer: '自分',
-  categories: ['生鮮・精肉・鮮魚', '野菜・果物', '乳製品・卵', '加工食品・冷凍', '飲料・酒', 'パン・穀物', 'お菓子・デザート', '調味料', '日用品', '固定費・サブスク', 'その他'],
+  categories: [
+    '生鮮・精肉・鮮魚', '野菜・果物', '乳製品・卵', '加工食品・冷凍',
+    '飲料・酒', 'パン・穀物', 'お菓子・デザート', '調味料', '日用品', '固定費・サブスク', 'その他'
+  ],
   categoryBudgets: {},
   incomeCategories: ['給与・バイト', '仕送り・お小遣い', '臨時収入・ボーナス', 'ポイント還元・キャッシュバック', 'フリマ・売却益', 'その他'],
   paymentMethods: ['現金', 'クレジットカード', 'PayPay・QR決済', '電子マネー・交通系IC', 'デビットカード', 'ポイント・商品券', '口座振替', 'その他'],
@@ -274,6 +283,13 @@ const DEFAULT_SETTINGS = {
     { id: 'qp_1', label: '☕ コーヒー', store: 'コンビニ', name: 'コーヒー', amount: 150, category: '飲料・酒', paymentMethod: 'PayPay・QR決済' },
     { id: 'qp_2', label: '🍵 自販機飲料', store: '自販機', name: 'ペットボトル飲料', amount: 160, category: '飲料・酒', paymentMethod: '電子マネー・交通系IC' },
     { id: 'qp_3', label: '🍱 ランチ', store: 'コンビニ・外食', name: '昼食代', amount: 650, category: '加工食品・冷凍', paymentMethod: 'PayPay・QR決済' }
+  ],
+  shoppingTemplates: [
+    { id: 'tpl_1', title: '🥛 毎週の定番セット', items: [{ name: '牛乳 1L', qty: 1 }, { name: '卵 10個パック', qty: 1 }, { name: '食パン 6枚切り', qty: 1 }] },
+    { id: 'tpl_2', title: '🍛 カレー材料セット', items: [{ name: 'カレールウ', qty: 1 }, { name: '鶏むね肉 500g', qty: 1 }, { name: '玉ねぎ', qty: 2 }, { name: 'にんじん', qty: 1 }] }
+  ],
+  storeSales: [
+    { id: 'sale_1', store: 'イオン', type: 'dom', values: [20, 30], label: 'お客様感謝デー 5%OFF' }
   ],
   storages: ['冷蔵', '冷凍', '常温'],
   defaultPayment: '現金',
@@ -294,7 +310,11 @@ function getAppSettings() {
   const rows = db.prepare('SELECT key, value FROM settings').all();
   const stored = {};
   for (const r of rows) {
-    try { stored[r.key] = JSON.parse(r.value); } catch { stored[r.key] = r.value; }
+    try {
+      stored[r.key] = JSON.parse(r.value);
+    } catch {
+      stored[r.key] = r.value;
+    }
   }
   return { ...DEFAULT_SETTINGS, ...stored };
 }
@@ -310,6 +330,8 @@ function getPublicSettings() {
     paymentMethods: s.paymentMethods,
     paymentSchedules: s.paymentSchedules || {},
     quickPresets: s.quickPresets || [],
+    shoppingTemplates: s.shoppingTemplates || [],
+    storeSales: s.storeSales || [],
     storages: s.storages,
     defaultPayment: s.defaultPayment,
     defaultTaxType: s.defaultTaxType,
@@ -376,7 +398,7 @@ function broadcastUpdate(type = 'all') {
   }
 }
 
-// --- 認証 ---
+// --- 認証・トークン管理 ---
 function getAppAuthToken() {
   const pw = String(getAppSettings().appPassword || ENV_APP_PASSWORD);
   return crypto.createHash('sha256').update(`receipt-app:${pw}`).digest('hex');
@@ -418,7 +440,7 @@ function requireAdmin(req, res, next) {
   res.status(403).json({ error: '管理画面パスワードの認証が必要です' });
 }
 
-// --- Multer ---
+// --- Multer（画像アップロード） ---
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, UPLOAD_DIR),
   filename: (req, file, cb) => {
@@ -441,7 +463,7 @@ app.use(express.json({ limit: '15mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/uploads', requireAuth, express.static(UPLOAD_DIR));
 
-// --- 認証API ---
+// --- 認証 API ---
 app.get('/api/auth/status', (req, res) => {
   const s = getAppSettings();
   res.json({
@@ -629,6 +651,7 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
   if (Array.isArray(body.payers) && body.payers.length > 0) updates.payers = body.payers;
   if (typeof body.defaultPayer === 'string') updates.defaultPayer = body.defaultPayer;
   if (Array.isArray(body.categories) && body.categories.length > 0) updates.categories = body.categories;
+
   if (body.categoryBudgets && typeof body.categoryBudgets === 'object' && !Array.isArray(body.categoryBudgets)) {
     const cleanBudgets = {};
     for (const [cat, amt] of Object.entries(body.categoryBudgets)) {
@@ -637,6 +660,7 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
     }
     updates.categoryBudgets = cleanBudgets;
   }
+
   if (Array.isArray(body.incomeCategories) && body.incomeCategories.length > 0) updates.incomeCategories = body.incomeCategories;
   if (Array.isArray(body.paymentMethods) && body.paymentMethods.length > 0) updates.paymentMethods = body.paymentMethods;
 
@@ -664,6 +688,26 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
       category: String(p.category || 'その他'),
       paymentMethod: String(p.paymentMethod || '現金')
     }));
+  }
+
+  if (Array.isArray(body.shoppingTemplates)) {
+    updates.shoppingTemplates = body.shoppingTemplates.map((t, idx) => ({
+      id: t.id || `tpl_${Date.now()}_${idx}`,
+      title: String(t.title || '定例セット').trim(),
+      items: Array.isArray(t.items)
+        ? t.items.map((it) => ({ name: String(it.name || '').trim(), qty: Math.max(1, Number(it.qty) || 1) })).filter((it) => it.name)
+        : []
+    }));
+  }
+
+  if (Array.isArray(body.storeSales)) {
+    updates.storeSales = body.storeSales.map((s, idx) => ({
+      id: s.id || `sale_${Date.now()}_${idx}`,
+      store: String(s.store || '').trim(),
+      type: s.type === 'dow' ? 'dow' : 'dom',
+      values: Array.isArray(s.values) ? s.values.map(Number) : [],
+      label: String(s.label || '特売日').trim()
+    })).filter((s) => s.store);
   }
 
   if (Array.isArray(body.storages) && body.storages.length > 0) updates.storages = body.storages;
@@ -1229,7 +1273,7 @@ function deleteImageFileIfUnused(imagePath) {
   if (fs.existsSync(full)) fs.unlink(full, () => {});
 }
 
-// --- 画像アップロード & OCR & レシピ提案 API ---
+// --- 画像アップロード & OCR & AI分析 API ---
 app.post('/api/upload', requireAuth, upload.single('image'), (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'ファイルがありません' });
   res.json({ imagePath: `/uploads/${req.file.filename}` });
@@ -1268,6 +1312,29 @@ app.post('/api/recipe-suggest', requireAuth, async (req, res) => {
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err.message || 'レシピ提案に失敗しました' });
+  }
+});
+
+app.post('/api/ai-menu', requireAuth, async (req, res) => {
+  try {
+    const { ingredients } = req.body || {};
+    const result = await generateMenuCandidates(ingredients);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'メニュー候補の生成に失敗しました' });
+  }
+});
+
+app.post('/api/ai-diagnose', requireAuth, async (req, res) => {
+  try {
+    const { period, mode = 'month' } = req.body || {};
+    const allReceipts = getAllReceipts();
+    const allIncomes = db.prepare('SELECT * FROM incomes').all();
+    const settings = getAppSettings();
+    const result = await diagnoseHousehold({ period, mode, receipts: allReceipts, incomes: allIncomes, settings });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'AI家計診断に失敗しました' });
   }
 });
 
@@ -1471,7 +1538,7 @@ app.delete('/api/shopping', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-// --- バックアップ＆通知（Discord + Web Push） ---
+// --- バックアップ＆期限通知（Discord + Web Push） ---
 async function runBackup() {
   const now = new Date();
   const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
@@ -1564,7 +1631,7 @@ app.post('/api/admin/notify-test', requireAdmin, async (req, res) => {
   }
 });
 
-// 定期実行
+// 定期スケジュール実行
 cron.schedule('15 0 * * *', () => processRecurringExpenses(false));
 if (cron.validate(BACKUP_CRON)) cron.schedule(BACKUP_CRON, () => runBackup().catch(console.error));
 if (cron.validate(NOTIFY_CRON)) cron.schedule(NOTIFY_CRON, () => sendExpiryNotification(false).catch(console.error));
