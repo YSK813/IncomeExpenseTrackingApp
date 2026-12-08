@@ -192,6 +192,13 @@ db.exec(`
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
   );
 
+  CREATE TABLE IF NOT EXISTS user_profiles (
+    user_id TEXT PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+  );
+
   CREATE INDEX IF NOT EXISTS idx_items_receipt ON items(receipt_id);
   CREATE INDEX IF NOT EXISTS idx_items_expiry ON items(expiry_date);
   CREATE INDEX IF NOT EXISTS idx_incomes_date ON incomes(date);
@@ -408,14 +415,42 @@ function getAppSettings() {
 
 function getUsersList() {
   const s = getAppSettings();
-  if (!Array.isArray(s.users) || s.users.length === 0) {
-    return [{ id: 'default', name: 'メインユーザー', password: ENV_APP_PASSWORD }];
-  }
-  return s.users.map((u, idx) => ({
-    id: String(u.id || '').trim() || (idx === 0 ? 'default' : `u_${idx}`),
-    name: String(u.name || '').trim() || `ユーザー${idx + 1}`,
-    password: String(u.password || '').trim() || ENV_APP_PASSWORD
-  }));
+  const baseList = Array.isArray(s.users) && s.users.length > 0
+    ? s.users.map((u, idx) => ({
+        id: String(u.id || '').trim() || (idx === 0 ? 'default' : `u_${idx}`),
+        name: String(u.name || '').trim() || `ユーザー${idx + 1}`,
+        password: String(u.password || '').trim()
+      }))
+    : [{ id: 'default', name: 'メインユーザー', password: ENV_APP_PASSWORD }];
+
+  const profileRows = db.prepare('SELECT user_id, display_name, password_hash FROM user_profiles').all();
+  const profileMap = new Map(profileRows.map((p) => [p.user_id, p]));
+
+  return baseList.map((u) => {
+    const prof = profileMap.get(u.id);
+    return {
+      id: u.id,
+      name: prof && prof.display_name ? prof.display_name : u.name,
+      password: prof && prof.password_hash ? prof.password_hash : (u.password || ENV_APP_PASSWORD)
+    };
+  });
+}
+
+function upsertUserProfiles(users) {
+  const stmt = db.prepare(`
+    INSERT INTO user_profiles (user_id, display_name, password_hash, updated_at)
+    VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(user_id) DO UPDATE SET
+      display_name = excluded.display_name,
+      password_hash = excluded.password_hash,
+      updated_at = CURRENT_TIMESTAMP
+  `);
+  const tx = db.transaction((list) => {
+    for (const u of list) {
+      stmt.run(u.id, u.name, u.password);
+    }
+  });
+  tx(users);
 }
 
 function findUserByAccountName(accountInput) {
@@ -568,6 +603,8 @@ function getPublicSettings(req = null) {
 
   return {
     users: visibleUsers.length > 0 ? visibleUsers : [allUsers[0]],
+    currentUserId,
+    currentUserName: (allUsers.find((u) => u.id === currentUserId) || allUsers[0]).name,
     ...uPrefs,
     ocrEngine: s.ocrEngine,
     ocrMaxSide: Number(s.ocrMaxSide) || 1260,
@@ -626,7 +663,7 @@ const sseClients = new Set();
 function broadcastUpdate(type = 'all', targetUserId = null) {
   const payload = `data: ${JSON.stringify({ type, userId: targetUserId, ts: Date.now() })}\n\n`;
   for (const client of sseClients) {
-    if (!targetUserId || client.userId === targetUserId) {
+    if (type === 'settings' || !targetUserId || client.userId === targetUserId) {
       client.res.write(payload);
     }
   }
@@ -965,9 +1002,9 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
       const rawPw = String(u.password ?? '').trim();
 
       if (!prevUser && rawPw.length < 4) {
-        return res.status(400).json({ error: `新規ユーザー「${name}」のパスワードは4文字以上で必須です` });
+        return res.status(400).json({ error: `新規ユーザー「${name}」のパスワードは4文字以上で必須入力です` });
       }
-      const password = rawPw.length > 0 ? rawPw : prevUser.password;
+      const password = rawPw.length > 0 ? rawPw : (prevUser ? prevUser.password : '');
       if (!password || password.length < 4) {
         return res.status(400).json({ error: `ユーザー「${name}」のパスワードは4文字以上にしてください` });
       }
@@ -977,6 +1014,7 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
       sanitized[0] = { ...sanitized[0], id: 'default' };
     }
     updates.users = sanitized;
+    upsertUserProfiles(sanitized);
   }
 
   if (typeof body.adminUsername === 'string' && body.adminUsername.trim().length > 0) {
