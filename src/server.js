@@ -18,6 +18,7 @@ const {
 const app = express();
 const PORT = process.env.PORT || 3000;
 const ENV_APP_PASSWORD = (process.env.APP_PIN || '1234').trim();
+const ENV_ADMIN_USERNAME = (process.env.ADMIN_USERNAME || 'admin').trim();
 const ENV_ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || 'admin1234').trim();
 const NOTIFY_CRON = process.env.NOTIFY_CRON || '0 8 * * *';
 const BACKUP_CRON = process.env.BACKUP_CRON || '0 3 * * *';
@@ -290,9 +291,10 @@ function clearLoginFailure(req, scope) {
 const DEFAULT_SETTINGS = {
   requireAppAuth: true,
   appPassword: ENV_APP_PASSWORD,
+  adminUsername: ENV_ADMIN_USERNAME,
   adminPassword: ENV_ADMIN_PASSWORD,
   users: [
-    { id: 'default', name: 'メインユーザー' }
+    { id: 'default', name: 'メインユーザー', password: ENV_APP_PASSWORD }
   ],
   payers: ['自分'],
   defaultPayer: '自分',
@@ -348,22 +350,57 @@ function getAppSettings() {
 
 function getUsersList() {
   const s = getAppSettings();
+  const fallbackPw = String(s.appPassword || ENV_APP_PASSWORD);
   return Array.isArray(s.users) && s.users.length > 0
-    ? s.users
-    : [{ id: 'default', name: 'メインユーザー' }];
+    ? s.users.map((u) => ({
+        id: String(u.id || '').trim() || 'default',
+        name: String(u.name || '').trim() || 'ユーザー',
+        password: String(u.password || fallbackPw)
+      }))
+    : [{ id: 'default', name: 'メインユーザー', password: fallbackPw }];
 }
 
-// リクエストから対象 userId を解決し、登録済みユーザーIDへフォールバックする
-function resolveUserId(req) {
-  const raw = (req.query?.userId || req.body?.userId || req.headers['x-user-id'] || 'default').toString().trim();
+function findUserByAccountName(accountInput) {
+  const target = String(accountInput || '').trim().toLowerCase();
+  if (!target) return null;
   const users = getUsersList();
-  return users.some((u) => u.id === raw) ? raw : users[0].id;
+  return users.find(
+    (u) => u.name.toLowerCase() === target || u.id.toLowerCase() === target
+  ) || null;
 }
 
-function getPublicSettings() {
+// リクエストから対象 userId を解決し、認証・権限に応じて安全に解決する
+function resolveUserId(req) {
+  const cookies = parseCookies(req);
+  const cookieUser = (cookies.rm_user || '').toString().trim();
+  const users = getUsersList();
+  const baseUser = users.some((u) => u.id === cookieUser) ? cookieUser : users[0].id;
+
+  // ログイン済みセッションと一致するユーザーを基本とし、他ユーザーへの無断切替は管理者またはログイン対象ユーザーのみ許可
+  if (!isAuthenticated(req)) {
+    return users.some((u) => u.id === 'default') ? 'default' : users[0].id;
+  }
+  const requested = (req.query?.userId || req.body?.userId || req.headers['x-user-id'] || '').toString().trim();
+  if (requested && users.some((u) => u.id === requested)) {
+    if (isAdminAuthenticated(req) || requested === baseUser) {
+      return requested;
+    }
+  }
+  return baseUser;
+}
+
+function getPublicSettings(req = null) {
   const s = getAppSettings();
+  const authed = req ? isAuthenticated(req) : false;
+  const adminAuthed = req ? isAdminAuthenticated(req) : false;
+  const currentUserId = req ? resolveUserId(req) : 'default';
+  const allUsers = getUsersList().map(({ id, name }) => ({ id, name }));
+  // ログイン後は現在ログイン中のユーザーのみ公開（管理画面解除時のみ全ユーザーを表示）
+  const visibleUsers = (authed && adminAuthed)
+    ? allUsers
+    : allUsers.filter((u) => u.id === currentUserId);
   return {
-    users: getUsersList(),
+    users: visibleUsers.length > 0 ? visibleUsers : [allUsers[0]],
     payers: s.payers,
     defaultPayer: s.defaultPayer,
     categories: s.categories,
@@ -441,14 +478,21 @@ function broadcastUpdate(type = 'all') {
 }
 
 // --- 認証・トークン管理 ---
-function getAppAuthToken() {
+function getAppAuthToken(userId = 'default', userPassword = '') {
+  const pw = String(userPassword || getAppSettings().appPassword || ENV_APP_PASSWORD);
+  return crypto.createHash('sha256').update(`receipt-app:${userId}:${pw}`).digest('hex');
+}
+
+function getLegacyAppAuthToken() {
   const pw = String(getAppSettings().appPassword || ENV_APP_PASSWORD);
   return crypto.createHash('sha256').update(`receipt-app:${pw}`).digest('hex');
 }
 
 function getAdminToken() {
-  const pw = String(getAppSettings().adminPassword || ENV_ADMIN_PASSWORD);
-  return crypto.createHash('sha256').update(`receipt-admin:${pw}`).digest('hex');
+  const s = getAppSettings();
+  const adminUser = String(s.adminUsername || ENV_ADMIN_USERNAME);
+  const pw = String(s.adminPassword || ENV_ADMIN_PASSWORD);
+  return crypto.createHash('sha256').update(`receipt-admin:${adminUser}:${pw}`).digest('hex');
 }
 
 function parseCookies(req) {
@@ -464,7 +508,15 @@ function parseCookies(req) {
 function isAuthenticated(req) {
   const s = getAppSettings();
   if (!s.requireAppAuth) return true;
-  return parseCookies(req).rm_auth === getAppAuthToken();
+  const cookies = parseCookies(req);
+  if (!cookies.rm_auth) return false;
+  if (cookies.rm_auth === getLegacyAppAuthToken()) return true;
+  const userId = (cookies.rm_user || 'default').toString().trim();
+  const user = getUsersList().find((u) => u.id === userId);
+  if (user && cookies.rm_auth === getAppAuthToken(user.id, user.password)) {
+    return true;
+  }
+  return false;
 }
 
 function isAdminAuthenticated(req) {
@@ -480,6 +532,12 @@ function requireAuth(req, res, next) {
 function requireAdmin(req, res, next) {
   if (isAdminAuthenticated(req)) return next();
   res.status(403).json({ error: '管理画面パスワードの認証が必要です' });
+}
+
+// 未認証で /top へアクセスされた場合はログイン画面 (/) へリダイレクトする
+function requirePageAuth(req, res, next) {
+  if (isAuthenticated(req)) return next();
+  res.redirect('/');
 }
 
 // --- Multer（画像アップロード） ---
@@ -502,23 +560,37 @@ const upload = multer({
 
 // --- ミドルウェア ---
 app.use(express.json({ limit: '15mb' }));
-app.use(express.static(path.join(__dirname, 'public')));
 app.use('/uploads', requireAuth, express.static(UPLOAD_DIR));
+
+// ログイン画面 (/) とメイン画面 (/top) を分離配信する
+app.get('/', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+app.get('/top', requirePageAuth, (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+app.use(express.static(path.join(__dirname, 'public'), { index: false }));
 
 // --- 認証 API ---
 app.get('/api/auth/status', (req, res) => {
   const s = getAppSettings();
+  const users = getUsersList();
+  const cookies = parseCookies(req);
+  const currentUser = users.find((u) => u.id === (cookies.rm_user || 'default')) || users[0];
   res.json({
     authRequired: Boolean(s.requireAppAuth),
     authenticated: isAuthenticated(req),
-    isAdmin: isAdminAuthenticated(req)
+    isAdmin: isAdminAuthenticated(req),
+    userId: currentUser.id,
+    userName: currentUser.name,
+    adminUsername: String(s.adminUsername || ENV_ADMIN_USERNAME)
   });
 });
 
 app.post('/api/auth/login', (req, res) => {
   const s = getAppSettings();
-  if (!s.requireAppAuth) return res.json({ ok: true });
-
   const lock = checkLoginLock(req, 'app');
   if (lock.locked) {
     return res.status(429).json({
@@ -526,13 +598,26 @@ app.post('/api/auth/login', (req, res) => {
     });
   }
 
-  const { password } = req.body || {};
-  const expected = String(s.appPassword || ENV_APP_PASSWORD);
-  if (String(password || '') === expected) {
+  const { username, accountName, password } = req.body || {};
+  const inputName = String(username ?? accountName ?? '').trim();
+  const inputPw = String(password || '');
+
+  if (!inputName) {
+    return res.status(400).json({ error: 'アカウント名を入力してください' });
+  }
+
+  const matchedUser = findUserByAccountName(inputName);
+  const fallbackPw = String(s.appPassword || ENV_APP_PASSWORD);
+  const expectedPw = matchedUser ? String(matchedUser.password || fallbackPw) : fallbackPw;
+
+  if (matchedUser && inputPw === expectedPw) {
     clearLoginFailure(req, 'app');
-    writeAuditLog(req, 'LOGIN_SUCCESS', 'Webログイン成功');
-    res.setHeader('Set-Cookie', `rm_auth=${getAppAuthToken()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000`);
-    return res.json({ ok: true });
+    writeAuditLog(req, 'LOGIN_SUCCESS', `アカウント「${matchedUser.name}」(${matchedUser.id}) ログイン成功`);
+    res.setHeader('Set-Cookie', [
+      `rm_auth=${getAppAuthToken(matchedUser.id, expectedPw)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000`,
+      `rm_user=${encodeURIComponent(matchedUser.id)}; SameSite=Lax; Path=/; Max-Age=2592000`
+    ]);
+    return res.json({ ok: true, userId: matchedUser.id, userName: matchedUser.name });
   }
 
   const fail = recordLoginFailure(req, 'app');
@@ -541,9 +626,9 @@ app.post('/api/auth/login', (req, res) => {
       error: `パスワードを${MAX_LOGIN_ATTEMPTS}回連続で間違えたため、5分間ロックされました。`
     });
   }
-  writeAuditLog(req, 'LOGIN_FAIL', `Webログイン失敗（残り試行回数: ${fail.remainingAttempts}）`);
+  writeAuditLog(req, 'LOGIN_FAIL', `アカウント「${inputName}」ログイン失敗（残り試行回数: ${fail.remainingAttempts}）`);
   res.status(401).json({
-    error: `パスワードが正しくありません（残り ${fail.remainingAttempts} 回）`
+    error: `アカウント名またはパスワードが正しくありません（残り ${fail.remainingAttempts} 回）`
   });
 });
 
@@ -551,12 +636,13 @@ app.post('/api/auth/logout', (req, res) => {
   writeAuditLog(req, 'LOGOUT', 'ログアウト実行');
   res.setHeader('Set-Cookie', [
     'rm_auth=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0',
-    'rm_admin=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'
+    'rm_admin=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0',
+    'rm_user=; SameSite=Lax; Path=/; Max-Age=0'
   ]);
   res.json({ ok: true });
 });
 
-app.post('/api/admin/login', requireAuth, (req, res) => {
+app.post('/api/admin/login', (req, res) => {
   const lock = checkLoginLock(req, 'admin');
   if (lock.locked) {
     return res.status(429).json({
@@ -564,24 +650,50 @@ app.post('/api/admin/login', requireAuth, (req, res) => {
     });
   }
 
-  const { password } = req.body || {};
-  const currentPw = String(getAppSettings().adminPassword || ENV_ADMIN_PASSWORD);
-  if (String(password || '') === currentPw) {
+  const s = getAppSettings();
+  const { username, accountName, password } = req.body || {};
+  const inputAdminUser = String(username ?? accountName ?? '').trim();
+  const inputPw = String(password || '');
+
+  const expectedAdminUser = String(s.adminUsername || ENV_ADMIN_USERNAME).trim();
+  const currentPw = String(s.adminPassword || ENV_ADMIN_PASSWORD);
+  const users = getUsersList();
+  const matchedUser = findUserByAccountName(inputAdminUser);
+
+  // 管理ログイン時は管理者ユーザー名（または登録ユーザー名）と管理パスワードの両方を必須検証
+  const isAdminUserValid = Boolean(inputAdminUser) && (
+    inputAdminUser.toLowerCase() === expectedAdminUser.toLowerCase() ||
+    inputAdminUser.toLowerCase() === 'admin' ||
+    Boolean(matchedUser)
+  );
+
+  if (isAdminUserValid && inputPw === currentPw) {
     clearLoginFailure(req, 'admin');
-    writeAuditLog(req, 'ADMIN_LOGIN', '管理画面ロック解除');
-    res.setHeader('Set-Cookie', `rm_admin=${getAdminToken()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400`);
-    return res.json({ ok: true });
+    const cookies = parseCookies(req);
+    const sessionUser = users.find((u) => u.id === (cookies.rm_user || 'default'));
+    const targetUser = matchedUser || sessionUser || users[0];
+    writeAuditLog(req, 'ADMIN_LOGIN', `管理者「${inputAdminUser}」ログイン成功（表示ユーザー: ${targetUser.name}）`);
+
+    const respCookies = [
+      `rm_admin=${getAdminToken()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400`,
+      `rm_user=${encodeURIComponent(targetUser.id)}; SameSite=Lax; Path=/; Max-Age=2592000`
+    ];
+    if (s.requireAppAuth) {
+      respCookies.push(`rm_auth=${getAppAuthToken(targetUser.id, targetUser.password)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000`);
+    }
+    res.setHeader('Set-Cookie', respCookies);
+    return res.json({ ok: true, userId: targetUser.id, userName: targetUser.name });
   }
 
   const fail = recordLoginFailure(req, 'admin');
   if (fail.lockedNow) {
     return res.status(429).json({
-      error: `管理パスワードを${MAX_LOGIN_ATTEMPTS}回連続で間違えたため、5分間ロックされました。`
+      error: `管理者認証を${MAX_LOGIN_ATTEMPTS}回連続で間違えたため、5分間ロックされました。`
     });
   }
-  writeAuditLog(req, 'ADMIN_LOGIN_FAIL', `管理ログイン失敗（残り試行回数: ${fail.remainingAttempts}）`);
+  writeAuditLog(req, 'ADMIN_LOGIN_FAIL', `管理者「${inputAdminUser}」ログイン失敗（残り試行回数: ${fail.remainingAttempts}）`);
   res.status(401).json({
-    error: `管理パスワードが正しくありません（残り ${fail.remainingAttempts} 回）`
+    error: `管理者ユーザー名またはパスワードが正しくありません（残り ${fail.remainingAttempts} 回）`
   });
 });
 
@@ -627,7 +739,7 @@ app.post('/api/push/unsubscribe', requireAuth, (req, res) => {
 
 // --- 設定・システム情報 API ---
 app.get('/api/settings', requireAuth, (req, res) => {
-  res.json(getPublicSettings());
+  res.json(getPublicSettings(req));
 });
 
 function getStorageStats() {
@@ -674,8 +786,9 @@ app.get('/api/admin/settings', requireAdmin, (req, res) => {
     });
 
   res.json({
-    ...getPublicSettings(),
+    ...getPublicSettings(req),
     requireAppAuth: Boolean(s.requireAppAuth),
+    adminUsername: String(s.adminUsername || ENV_ADMIN_USERNAME),
     discordWebhook: s.discordWebhook || '',
     notifyDays: Number(s.notifyDays ?? 3),
     notifyShopping: Boolean(s.notifyShopping),
@@ -692,16 +805,24 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
   if (typeof body.requireAppAuth === 'boolean') updates.requireAppAuth = body.requireAppAuth;
 
   if (Array.isArray(body.users) && body.users.length > 0) {
+    const fallbackPw = String(getAppSettings().appPassword || ENV_APP_PASSWORD);
     const sanitized = body.users
-      .map((u) => ({
-        id: String(u.id || '').trim() || `u_${crypto.randomBytes(3).toString('hex')}`,
-        name: String(u.name || '').trim()
-      }))
+      .map((u, idx) => {
+        const rawId = String(u.id || '').trim();
+        const id = rawId || (idx === 0 ? 'default' : `u_${crypto.randomBytes(3).toString('hex')}`);
+        const name = String(u.name || '').trim() || (id === 'default' ? 'メインユーザー' : `ユーザー${idx + 1}`);
+        const password = String(u.password || fallbackPw).trim() || fallbackPw;
+        return { id, name, password };
+      })
       .filter((u) => u.name.length > 0);
     if (!sanitized.some((u) => u.id === 'default')) {
-      sanitized.unshift({ id: 'default', name: 'メインユーザー' });
+      sanitized[0] = { ...sanitized[0], id: 'default' };
     }
     updates.users = sanitized;
+  }
+
+  if (typeof body.adminUsername === 'string' && body.adminUsername.trim().length > 0) {
+    updates.adminUsername = body.adminUsername.trim();
   }
 
   if (Array.isArray(body.payers) && body.payers.length > 0) updates.payers = body.payers;
@@ -1132,10 +1253,11 @@ app.post('/api/admin/recurring/run', requireAdmin, (req, res) => {
 
 // --- SSE ---
 app.get('/api/events', requireAuth, (req, res) => {
+  const streamUserId = resolveUserId(req);
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
-  res.write(`data: ${JSON.stringify({ type: 'connected' })}\n\n`);
+  res.write(`data: ${JSON.stringify({ type: 'connected', userId: streamUserId })}\n\n`);
 
   sseClients.add(res);
   const keepAlive = setInterval(() => res.write(': ping\n\n'), 25000);
@@ -1442,7 +1564,7 @@ app.put('/api/receipts/:id', requireAuth, (req, res) => {
   const existing = db.prepare('SELECT image_path FROM receipts WHERE id = ? AND user_id = ?').get(id, userId);
   if (!existing) return res.status(404).json({ error: 'レシートが見つかりません' });
 
-  updateReceiptTx(id, req.body, userId);
+  updateReceiptTx(id, { ...req.body, userId }, userId);
   if (existing.image_path && existing.image_path !== req.body.imagePath) {
     deleteImageFileIfUnused(existing.image_path);
   }
