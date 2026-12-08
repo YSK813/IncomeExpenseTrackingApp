@@ -322,7 +322,8 @@ const DEFAULT_USER_PREFS = {
   defaultPayment: '現金',
   defaultTaxType: '内税',
   expiryWarnDays: 3,
-  monthlyBudget: 50000
+  monthlyBudget: 50000,
+  enableExpiryNotify: true
 };
 
 const DEFAULT_SETTINGS = {
@@ -339,6 +340,7 @@ const DEFAULT_SETTINGS = {
   discordWebhook: (process.env.DISCORD_WEBHOOK_URL || '').trim(),
   notifyDays: Number(process.env.NOTIFY_DAYS ?? 3),
   notifyShopping: false,
+  notifyScope: 'both', // 'per_user' | 'all_users' | 'both'
   vapidPublicKey: '',
   vapidPrivateKey: ''
 };
@@ -446,11 +448,11 @@ function sanitizeUserPrefsPayload(body, basePrefs) {
   if (body.defaultTaxType === '内税' || body.defaultTaxType === '外税') out.defaultTaxType = body.defaultTaxType;
   if (body.expiryWarnDays !== undefined) out.expiryWarnDays = Math.max(0, Number(body.expiryWarnDays) || 3);
   if (body.monthlyBudget !== undefined) out.monthlyBudget = Math.max(0, Math.round(Number(body.monthlyBudget) || 0));
+  if (typeof body.enableExpiryNotify === 'boolean') out.enableExpiryNotify = body.enableExpiryNotify;
 
   return basePrefs ? { ...basePrefs, ...out } : out;
 }
 
-// ユーザー個別の設定を取得（未保存項目はグローバル既定値を継承）
 function getUserSettings(userId = 'default') {
   const globalS = getAppSettings();
   const basePrefs = {};
@@ -566,7 +568,7 @@ async function sendWebPushToAll(payloadObj) {
 }
 
 // --- SSE（ユーザー別リアルタイム同期） ---
-const sseClients = new Set(); // { res, userId }
+const sseClients = new Set();
 
 function broadcastUpdate(type = 'all', targetUserId = null) {
   const payload = `data: ${JSON.stringify({ type, userId: targetUserId, ts: Date.now() })}\n\n`;
@@ -766,46 +768,7 @@ app.post('/api/admin/login', (req, res) => {
     error: `管理者ユーザー名またはパスワードが正しくありません（残り ${fail.remainingAttempts} 回）`
   });
 });
-
-app.post('/api/admin/logout', (req, res) => {
-  writeAuditLog(req, 'ADMIN_LOGOUT', '管理画面をロック');
-  res.setHeader('Set-Cookie', 'rm_admin=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
-  res.json({ ok: true });
-});
-
-// --- 監査ログ API ---
-app.get('/api/admin/audit-logs', requireAdmin, (req, res) => {
-  const rows = db.prepare('SELECT id, timestamp, ip, action, detail FROM audit_logs ORDER BY id DESC LIMIT 100').all();
-  res.json(rows);
-});
-
-app.delete('/api/admin/audit-logs', requireAdmin, (req, res) => {
-  db.prepare('DELETE FROM audit_logs').run();
-  writeAuditLog(req, 'AUDIT_LOG_CLEAR', '監査ログを初期化しました');
-  res.json({ ok: true });
-});
-
-// --- Web Push 購読 API ---
-app.get('/api/push/vapid-public-key', requireAuth, (req, res) => {
-  res.json({ publicKey: VAPID_PUBLIC_KEY });
-});
-
-app.post('/api/push/subscribe', requireAuth, (req, res) => {
-  const sub = req.body;
-  if (!sub || !sub.endpoint) return res.status(400).json({ error: '不正な購読データです' });
-  db.prepare(`
-    INSERT INTO push_subscriptions (endpoint, subscription_json)
-    VALUES (?, ?)
-    ON CONFLICT(endpoint) DO UPDATE SET subscription_json = excluded.subscription_json
-  `).run(sub.endpoint, JSON.stringify(sub));
-  res.json({ ok: true });
-});
-
-// --- 設定 API（全体 ＆ ユーザー個別） ---
-app.get('/api/settings', requireAuth, (req, res) => {
-  res.json(getPublicSettings(req));
-});
-
+// ログイン中のユーザー自身の設定を保存（クレカ引落日・予算・マスタ・特売日・定型支出・定例セット・通知ON/OFF）
 app.post('/api/user-settings', requireAuth, (req, res) => {
   const userId = resolveUserId(req);
   const body = req.body || {};
@@ -813,6 +776,46 @@ app.post('/api/user-settings', requireAuth, (req, res) => {
   writeAuditLog(req, 'USER_SETTINGS_UPDATE', `[${userId}] 個別ユーザー設定を更新`);
   broadcastUpdate('settings', userId);
   res.json({ ok: true });
+});
+
+// ログイン中のユーザー自身のアカウント名・パスワード変更
+app.post('/api/user/profile', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  const { name, currentPassword, newPassword } = req.body || {};
+  const users = getUsersList();
+  const idx = users.findIndex((u) => u.id === userId);
+  if (idx === -1) return res.status(404).json({ error: 'ユーザーが見つかりません' });
+
+  const target = users[idx];
+  const nextName = String(name ?? target.name).trim();
+  if (!nextName) return res.status(400).json({ error: 'アカウント名を入力してください' });
+
+  if (users.some((u, i) => i !== idx && u.name.toLowerCase() === nextName.toLowerCase())) {
+    return res.status(400).json({ error: '同じアカウント名がすでに使用されています' });
+  }
+
+  let nextPw = target.password;
+  if (newPassword !== undefined && String(newPassword).trim() !== '') {
+    const cleanNewPw = String(newPassword).trim();
+    if (cleanNewPw.length < 4) {
+      return res.status(400).json({ error: '新しいパスワードは4文字以上で入力してください' });
+    }
+    if (String(currentPassword || '') !== target.password) {
+      return res.status(401).json({ error: '現在のパスワードが正しくありません' });
+    }
+    nextPw = cleanNewPw;
+  }
+
+  users[idx] = { ...target, name: nextName, password: nextPw };
+  saveAppSettings({ users });
+  writeAuditLog(req, 'USER_PROFILE_UPDATE', `[${userId}] アカウント名/パスワード更新 (${nextName})`);
+
+  res.setHeader(
+    'Set-Cookie',
+    `rm_auth=${getAppAuthToken(userId, nextPw)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000`
+  );
+  broadcastUpdate('settings', userId);
+  res.json({ ok: true, userId, userName: nextName });
 });
 
 function getStorageStats() {
@@ -866,6 +869,7 @@ app.get('/api/admin/settings', requireAdmin, (req, res) => {
     discordWebhook: s.discordWebhook || '',
     notifyDays: Number(s.notifyDays ?? 3),
     notifyShopping: Boolean(s.notifyShopping),
+    notifyScope: s.notifyScope || 'both',
     backups,
     stats: getStorageStats(),
     lanAddresses: getLanAddresses().map((ip) => `http://${ip}:${PORT}`)
@@ -917,6 +921,7 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
   if (typeof body.discordWebhook === 'string') updates.discordWebhook = body.discordWebhook.trim();
   if (body.notifyDays !== undefined) updates.notifyDays = Math.max(0, Number(body.notifyDays) || 3);
   if (typeof body.notifyShopping === 'boolean') updates.notifyShopping = body.notifyShopping;
+  if (['per_user', 'all_users', 'both'].includes(body.notifyScope)) updates.notifyScope = body.notifyScope;
 
   if (typeof body.newAdminPassword === 'string' && body.newAdminPassword.trim().length > 0) {
     updates.adminPassword = body.newAdminPassword.trim();
@@ -1782,48 +1787,85 @@ async function sendExpiryNotification(isTest = false) {
   const s = getAppSettings();
   const webhookUrl = (s.discordWebhook || '').trim();
   const notifyDays = Number(s.notifyDays ?? 3);
+  const notifyScope = ['per_user', 'all_users', 'both'].includes(s.notifyScope) ? s.notifyScope : 'both';
 
   const today = getTodayJST();
   const limitDate = new Date(today + 'T00:00:00Z');
   limitDate.setUTCDate(limitDate.getUTCDate() + notifyDays);
   const limitStr = limitDate.toISOString().slice(0, 10);
 
+  const users = getUsersList();
+  const userMap = new Map(users.map((u) => [u.id, u.name]));
+
   const rows = db.prepare(`
-    SELECT i.name, i.expiry_date, i.storage
+    SELECT i.name, i.expiry_date, i.storage, r.user_id
     FROM items i
+    INNER JOIN receipts r ON i.receipt_id = r.id
     WHERE i.status = 'active' AND i.expiry_date != '' AND i.expiry_date <= ?
     ORDER BY i.expiry_date ASC
   `).all(limitStr);
 
-  if (rows.length === 0 && !isTest) return;
-
-  const lines = rows.map((row) => {
+  const formatRowLine = (row, includeUser = false) => {
     const diff = Math.round((new Date(row.expiry_date + 'T00:00:00Z') - new Date(today + 'T00:00:00Z')) / 86400000);
     const label = diff < 0 ? `【${Math.abs(diff)}日超過】` : diff === 0 ? '【今日まで】' : `【あと${diff}日】`;
-    return `• ${label} **${row.name}** (${row.storage}) - 期限: ${row.expiry_date}`;
-  });
+    const uTag = includeUser ? ` [${userMap.get(row.user_id) || row.user_id}]` : '';
+    return `• ${label}${uTag} **${row.name}** (${row.storage}) - 期限: ${row.expiry_date}`;
+  };
 
-  const content = rows.length > 0
-    ? `**賞味期限アラート（${today}）**\n${lines.join('\n')}`
-    : `**テスト通知（${today}）**\n現在、${notifyDays}日以内に期限が切れる食材はありません。`;
+  const messages = [];
 
-  const pushBody = rows.length > 0
-    ? rows.slice(0, 5).map((r) => `${r.name}（${r.expiry_date}）`).join(' / ')
-    : `現在、${notifyDays}日以内に期限が切れる食材はありません。`;
-  await sendWebPushToAll({
-    title: rows.length > 0 ? `賞味期限アラート（${rows.length}件）` : 'テスト通知（レシート＆賞味期限）',
-    body: pushBody,
-    url: '/'
-  });
+  // 1. ユーザーごとの個別通知（ユーザー設定で通知ONのユーザーのみ対象）
+  if (notifyScope === 'per_user' || notifyScope === 'both') {
+    for (const u of users) {
+      const uPrefs = getUserSettings(u.id);
+      if (uPrefs.enableExpiryNotify === false) continue;
+      const uRows = rows.filter((r) => (r.user_id || 'default') === u.id);
+      if (uRows.length === 0 && !isTest) continue;
+      const bodyText = uRows.length > 0
+        ? `**賞味期限アラート【${u.name}】（${today}）**\n${uRows.map((r) => formatRowLine(r, false)).join('\n')}`
+        : `**テスト通知【${u.name}】（${today}）**\n現在、${notifyDays}日以内に期限が切れる食材はありません。`;
+      messages.push({
+        title: uRows.length > 0 ? `賞味期限アラート【${u.name}】（${uRows.length}件）` : `テスト通知【${u.name}】`,
+        pushBody: uRows.length > 0 ? uRows.slice(0, 5).map((r) => `${r.name}（${r.expiry_date}）`).join(' / ') : '期限間近の食材はありません。',
+        discordContent: bodyText
+      });
+    }
+  }
 
-  if (webhookUrl) {
-    const resp = await fetch(webhookUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content })
+  // 2. 全ユーザー分をまとめた全体通知
+  if (notifyScope === 'all_users' || notifyScope === 'both') {
+    if (rows.length > 0 || isTest) {
+      const bodyText = rows.length > 0
+        ? `**賞味期限アラート【全ユーザーまとめ】（${today}）**\n${rows.map((r) => formatRowLine(r, true)).join('\n')}`
+        : `**テスト通知【全ユーザーまとめ】（${today}）**\n現在、${notifyDays}日以内に期限が切れる食材はありません。`;
+      messages.push({
+        title: rows.length > 0 ? `賞味期限アラート【全体】（${rows.length}件）` : 'テスト通知【全体】',
+        pushBody: rows.length > 0 ? rows.slice(0, 5).map((r) => `[${userMap.get(r.user_id) || r.user_id}]${r.name}`).join(' / ') : '期限間近の食材はありません。',
+        discordContent: bodyText
+      });
+    }
+  }
+
+  if (messages.length === 0) return;
+
+  for (const msg of messages) {
+    await sendWebPushToAll({
+      title: msg.title,
+      body: msg.pushBody,
+      url: '/'
     });
-    if (!resp.ok && isTest) throw new Error(`Discord Webhook送信失敗: HTTP ${resp.status}`);
-  } else if (isTest && db.prepare('SELECT COUNT(*) AS c FROM push_subscriptions').get().c === 0) {
+
+    if (webhookUrl) {
+      const resp = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: msg.discordContent })
+      });
+      if (!resp.ok && isTest) throw new Error(`Discord Webhook送信失敗: HTTP ${resp.status}`);
+    }
+  }
+
+  if (!webhookUrl && isTest && db.prepare('SELECT COUNT(*) AS c FROM push_subscriptions').get().c === 0) {
     throw new Error('Discord Webhook URL と ブラウザPush通知のどちらも未設定です');
   }
 }

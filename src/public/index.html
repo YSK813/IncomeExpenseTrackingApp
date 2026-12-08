@@ -827,7 +827,10 @@
                   </div>
                   <div>
                     <label for="f-store">店舗名</label>
-                    <input type="text" id="f-store" list="store-list" placeholder="例: ゲンキー" oninput="saveDraft()" />
+                    <div style="display:flex; gap:4px;">
+                      <input type="text" id="f-store" list="store-list" placeholder="例: ゲンキー" oninput="saveDraft()" />
+                      <button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" title="同じ店舗（未入力時は直近）のレシート内容をコピー" onclick="copyLastStoreReceipt()">📋 直近読込</button>
+                    </div>
                     <datalist id="store-list"></datalist>
                   </div>
                 </div>
@@ -1233,21 +1236,22 @@
 
           <div class="admin-tabs">
             <button type="button" class="active" data-utab="cards" onclick="switchUserSettingsSubTab('cards')">💳 カード引落設定</button>
-            <button type="button" data-utab="budget" onclick="switchUserSettingsSubTab('budget')">💰 予算・初期値</button>
+            <button type="button" data-utab="budget" onclick="switchUserSettingsSubTab('budget')">💰 予算・初期値・通知</button>
             <button type="button" data-utab="masters" onclick="switchUserSettingsSubTab('masters')">🏷️ 項目マスタ</button>
-            <button type="button" data-utab="shortcuts" onclick="switchUserSettingsSubTab('shortcuts')">⚡ 定型支出・固定費・特売・セット</button>
+            <button type="button" data-utab="shortcuts" onclick="switchUserSettingsSubTab('shortcuts')">⚡ 定型・固定費・特売・セット</button>
+            <button type="button" data-utab="account" onclick="switchUserSettingsSubTab('account')">👤 アカウント・PW変更</button>
           </div>
 
           <!-- サブタブ1: カード引落設定 -->
           <div id="upane-cards" class="user-set-pane">
-            <p style="font-size:0.82rem; color:var(--muted); margin-top:0;">
-              あなたのカード・後払い方法ごとに「締め日（31＝末日）」と「引き落とし月・日」を設定できます。
-            </p>
-            <div id="uset-card-schedules"></div>
-          </div>
-
-          <!-- サブタブ2: 予算・初期値 -->
+          <!-- サブタブ2: 予算・初期値・通知 -->
           <div id="upane-budget" class="user-set-pane" style="display:none;">
+            <div class="sub-panel" style="margin-bottom:10px;">
+              <label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--text); margin:0;">
+                <input type="checkbox" id="uset-enable-notify" style="width:auto;" />
+                このアカウントの賞味期限アラート通知を受け取る（個別通知対象に含める）
+              </label>
+            </div>
             <div class="grid-3" style="margin-bottom:10px;">
               <div>
                 <label>月間全体予算（円・0で非表示）</label>
@@ -1400,6 +1404,28 @@
               </div>
               <button type="button" class="btn btn-primary btn-sm" style="margin-bottom:8px;" onclick="addUserTemplateRule()">セットを追加</button>
               <div id="uset-templates-list" style="font-size:0.84rem;"></div>
+            </div>
+          </div>
+
+          <!-- サブタブ5: 自分のアカウント名・パスワード変更 -->
+          <div id="upane-account" class="user-set-pane" style="display:none;">
+            <div class="sub-panel" style="margin-bottom:0;">
+              <div class="sub-panel-title"><span>自分のアカウント名・ログインパスワードを変更</span></div>
+              <div style="margin-bottom:8px;">
+                <label for="uset-account-name">アカウント名（ログインID・表示名）</label>
+                <input type="text" id="uset-account-name" placeholder="アカウント名" />
+              </div>
+              <div class="grid-2" style="margin-bottom:10px;">
+                <div>
+                  <label for="uset-cur-pw">現在のパスワード（PW変更時は必須）</label>
+                  <input type="password" id="uset-cur-pw" placeholder="現在のパスワード" autocomplete="current-password" />
+                </div>
+                <div>
+                  <label for="uset-new-pw">新しいパスワード（変更する場合のみ・4文字以上）</label>
+                  <input type="password" id="uset-new-pw" placeholder="新しいパスワード" autocomplete="new-password" />
+                </div>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" onclick="updateOwnAccountProfile()">アカウント名・パスワードを更新</button>
             </div>
           </div>
 
@@ -1636,6 +1662,14 @@
               買い物リストへの追加・購入完了時にもDiscordへ通知する
             </label>
           </div>
+          <div style="margin-bottom:10px;">
+            <label>賞味期限アラートの通知対象モード</label>
+            <select id="adm-notify-scope">
+              <option value="both">ユーザー別通知 ＋ 全ユーザーまとめ通知の両方を送信</option>
+              <option value="per_user">ユーザー別通知のみ（通知ONのアカウントごとに個別送信）</option>
+              <option value="all_users">全ユーザーまとめ通知のみ（全アカウント分を一括送信）</option>
+            </select>
+          </div>
           <div class="grid-2" style="margin-bottom:12px;">
             <div>
               <label>賞味期限アラート（何日前から）</label>
@@ -1850,12 +1884,20 @@
     let selectedCalDate = todayStr();
     let periodMode = 'month';
     let eventSource = null;
+    const isBlobPreview = window.location.protocol === 'blob:' || !window.location.origin || window.location.origin === 'null';
 
     function apiUrl(url) {
       const sep = url.includes('?') ? '&' : '?';
       return `${url}${sep}userId=${encodeURIComponent(activeUserId)}`;
     }
     function apiFetch(url, options = {}) {
+      if (isBlobPreview) {
+        return Promise.resolve({
+          ok: false,
+          status: 503,
+          json: async () => ({ error: 'プレビュー環境ではバックエンドAPIに接続できません' })
+        });
+      }
       const headers = { ...(options.headers || {}), 'X-User-Id': activeUserId };
       return fetch(apiUrl(url), { ...options, headers });
     }
@@ -2102,8 +2144,21 @@
     async function initApp() {
       applyThemeMode();
       applyUiMode();
-      if ('serviceWorker' in navigator) {
+      if (!isBlobPreview && 'serviceWorker' in navigator) {
         navigator.serviceWorker.register('/sw.js').catch(() => {});
+      }
+
+      if (isBlobPreview) {
+        authRequired = false;
+        isAdminUnlocked = false;
+        userSettingsDraft = JSON.parse(JSON.stringify(appSettings));
+        renderHeaderUserSelector();
+        syncSelectOptionsFromSettings();
+        resetForm(true);
+        resetIncomeForm();
+        updateDatalists();
+        renderAll();
+        return;
       }
 
       const res = await fetch('/api/auth/status');
@@ -2459,6 +2514,8 @@
 
       const bills = calcCardSchedulesSummary();
       const nextBillTotal = bills.reduce((s, b) => s + b.amount, 0);
+      const upcomingFixed = calcUpcomingRecurringSummary();
+      const totalScheduledOutflow = nextBillTotal + upcomingFixed.total;
 
       const urgentItems = [];
       receipts.forEach((r) => {
@@ -2491,9 +2548,9 @@
           <div style="font-size:0.73rem; color:var(--muted);">未購入アイテム</div>
         </div>
         <div class="stat-card" style="cursor:pointer;" onclick="switchTab('stats')">
-          <div class="label">次回引落予定</div>
-          <div class="val" style="color:#7c3aed">${yen(nextBillTotal)}</div>
-          <div style="font-size:0.73rem; color:var(--muted);">カード・後払い</div>
+          <div class="label">次回引落・今月固定費</div>
+          <div class="val" style="color:#7c3aed">${yen(totalScheduledOutflow)}</div>
+          <div style="font-size:0.73rem; color:var(--muted);">カード${yen(nextBillTotal)} / 固定${yen(upcomingFixed.total)}</div>
         </div>
       `;
 
@@ -3397,10 +3454,24 @@
       showToast('レシートを複製しました');
     }
 
-    async function deleteReceipt(id) {
-      if (!confirm('このレシートを削除しますか？')) return;
-      await apiFetch(`/api/receipts/${id}`, { method: 'DELETE' });
-      showToast('削除しました');
+    function copyLastStoreReceipt() {
+      const storeInput = document.getElementById('f-store').value.trim();
+      if (receipts.length === 0) return showToast('過去のレシート履歴がありません');
+
+      let matched = null;
+      if (storeInput) {
+        const q = storeInput.toLowerCase();
+        matched = receipts.find((r) => (r.store || '').toLowerCase() === q)
+          || receipts.find((r) => (r.store || '').toLowerCase().includes(q));
+        if (!matched) {
+          return showToast(`「${storeInput}」の過去レシートが見つかりませんでした`);
+        }
+      } else {
+        matched = receipts[0];
+      }
+
+      duplicateReceipt(matched.id);
+      showToast(`「${matched.store}」(${matched.date}) の買い物を呼び出しました`);
     }
 
     function changeMonth(delta) {
@@ -4294,37 +4365,87 @@
       return results;
     }
 
+    // 今月これから自動計上される固定費予定（未計上分）の集計
+    function calcUpcomingRecurringSummary() {
+      const today = todayStr();
+      const ym = today.slice(0, 7);
+      const [yNum, mNum] = ym.split('-').map(Number);
+      const lastDay = new Date(yNum, mNum, 0).getDate();
+
+      const items = (recurringList || [])
+        .filter((r) => r.active && r.last_posted_ym !== ym)
+        .map((r) => {
+          const targetDay = Math.min(lastDay, Math.max(1, Number(r.day_of_month) || 1));
+          const scheduledDate = `${ym}-${String(targetDay).padStart(2, '0')}`;
+          return {
+            id: r.id,
+            title: r.title,
+            amount: Number(r.amount) || 0,
+            paymentMethod: r.payment_method || 'クレジットカード',
+            scheduledDate
+          };
+        })
+        .sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate));
+
+      const total = items.reduce((s, x) => s + x.amount, 0);
+      return { total, items };
+    }
+
     function renderCardBills() {
       const el = document.getElementById('stats-card-bills');
       const bills = calcCardSchedulesSummary();
-      if (bills.length === 0) {
+      const upcomingFixed = calcUpcomingRecurringSummary();
+
+      if (bills.length === 0 && upcomingFixed.items.length === 0) {
         el.innerHTML = `
-          <h2>クレジットカード・後払い 引き落とし予定額</h2>
-          <p style="color:var(--muted); margin:0; font-size:0.86rem;">有効な締め日・引き落とし日設定がありません。「⚙️ ユーザー設定」タブの「カード引落設定」から設定できます。</p>
+          <h2>クレジットカード引落 ＆ 今月の固定費予定</h2>
+          <p style="color:var(--muted); margin:0; font-size:0.86rem;">有効な引き落とし設定や今月予定の固定費はありません。「⚙️ ユーザー設定」タブから設定できます。</p>
         `;
         return;
       }
 
-      const totalNext = bills.reduce((s, b) => s + b.amount, 0);
+      const cardTotal = bills.reduce((s, b) => s + b.amount, 0);
+      const grandTotal = cardTotal + upcomingFixed.total;
+
+      const cardHtml = bills.map((b) => {
+        const d = diffDays(b.payDateStr);
+        const dayBadge = d === 0 ? '<span class="badge badge-danger">本日引落</span>' : `<span class="badge badge-warn">あと${d}日</span>`;
+        return `
+          <div class="line-row" style="padding:7px 0;">
+            <div>
+              <span class="badge badge-purple" style="margin-right:4px;">カード引落</span>
+              <strong>${esc(b.method)}</strong>
+              <span style="margin-left:6px; font-size:0.84rem;">引落日: <strong>${esc(b.payDateStr)}</strong></span>
+              ${dayBadge}
+              <div style="font-size:0.76rem; color:var(--muted);">集計期間: ${esc(b.startStr)} 〜 ${esc(b.closeStr)}（${b.count}件）</div>
+            </div>
+            <div style="font-weight:800; font-size:1.06rem; color:var(--primary);">${yen(b.amount)}</div>
+          </div>`;
+      }).join('');
+
+      const fixedHtml = upcomingFixed.items.map((f) => {
+        const d = diffDays(f.scheduledDate);
+        const dayBadge = d <= 0 ? '<span class="badge badge-warn">計上予定</span>' : `<span class="badge badge-blue">あと${d}日</span>`;
+        return `
+          <div class="line-row" style="padding:7px 0;">
+            <div>
+              <span class="badge badge-gray" style="margin-right:4px;">今月固定費</span>
+              <strong>${esc(f.title)}</strong>
+              <span style="margin-left:6px; font-size:0.84rem;">予定日: <strong>${esc(f.scheduledDate)}</strong></span>
+              ${dayBadge}
+              <div style="font-size:0.76rem; color:var(--muted);">支払方法: ${esc(f.paymentMethod)}</div>
+            </div>
+            <div style="font-weight:800; font-size:1.06rem; color:#7c3aed;">${yen(f.amount)}</div>
+          </div>`;
+      }).join('');
+
       el.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
-          <h2 style="margin:0;">クレジットカード・後払い 引き落とし予定額</h2>
-          <strong style="color:var(--primary); font-size:1rem;">予定合計: ${yen(totalNext)}</strong>
+          <h2 style="margin:0;">クレジットカード引落 ＆ 今月の固定費予定</h2>
+          <strong style="color:var(--primary); font-size:1rem;">合計予定: ${yen(grandTotal)}（引落 ${yen(cardTotal)} ＋ 固定費 ${yen(upcomingFixed.total)}）</strong>
         </div>
-        ${bills.map((b) => {
-          const d = diffDays(b.payDateStr);
-          const dayBadge = d === 0 ? '<span class="badge badge-danger">本日引落</span>' : `<span class="badge badge-warn">あと${d}日</span>`;
-          return `
-            <div class="line-row" style="padding:7px 0;">
-              <div>
-                <strong>${esc(b.method)}</strong>
-                <span style="margin-left:6px; font-size:0.84rem;">引落日: <strong>${esc(b.payDateStr)}</strong></span>
-                ${dayBadge}
-                <div style="font-size:0.76rem; color:var(--muted);">集計期間: ${esc(b.startStr)} 〜 ${esc(b.closeStr)}（${b.count}件）</div>
-              </div>
-              <div style="font-weight:800; font-size:1.08rem; color:var(--primary);">${yen(b.amount)}</div>
-            </div>`;
-        }).join('')}
+        ${cardHtml}
+        ${fixedHtml}
       `;
     }
 
@@ -4549,6 +4670,10 @@
       document.getElementById('uset-monthly-budget').value = userSettingsDraft.monthlyBudget ?? 50000;
       document.getElementById('uset-warn-days').value = userSettingsDraft.expiryWarnDays ?? 3;
       document.getElementById('uset-def-tax').value = userSettingsDraft.defaultTaxType || '内税';
+      document.getElementById('uset-enable-notify').checked = userSettingsDraft.enableExpiryNotify !== false;
+      document.getElementById('uset-account-name').value = u ? u.name : '';
+      document.getElementById('uset-cur-pw').value = '';
+      document.getElementById('uset-new-pw').value = '';
 
       const payers = userSettingsDraft.payers || ['自分'];
       document.getElementById('uset-def-payer').innerHTML = payers
@@ -4863,6 +4988,7 @@
     async function saveCurrentUserSettings() {
       if (!userSettingsDraft) return;
       const payload = {
+        enableExpiryNotify: document.getElementById('uset-enable-notify').checked,
         monthlyBudget: Math.max(0, Number(document.getElementById('uset-monthly-budget').value) || 0),
         expiryWarnDays: Number(document.getElementById('uset-warn-days').value) || 3,
         defaultTaxType: document.getElementById('uset-def-tax').value,
@@ -4890,6 +5016,27 @@
       renderQuickPresets();
       renderAll();
       showToast('ユーザー個別設定を保存しました');
+    }
+
+    async function updateOwnAccountProfile() {
+      const name = document.getElementById('uset-account-name').value.trim();
+      const currentPassword = document.getElementById('uset-cur-pw').value;
+      const newPassword = document.getElementById('uset-new-pw').value.trim();
+      if (!name) return showToast('アカウント名を入力してください');
+
+      const res = await apiFetch('/api/user/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, currentPassword, newPassword })
+      });
+      const json = await res.json();
+      if (!res.ok) return showToast(json.error || '更新に失敗しました');
+
+      document.getElementById('uset-cur-pw').value = '';
+      document.getElementById('uset-new-pw').value = '';
+      await loadSettings();
+      renderUserSettingsPanel();
+      showToast('自分のアカウント名・パスワードを更新しました');
     }
 
     // --- Web Push 購読処理 ---
@@ -5205,6 +5352,7 @@
       document.getElementById('adm-ocr-autorun').checked = Boolean(adminDraft.ocrAutoRun);
       document.getElementById('adm-webhook').value = adminDraft.discordWebhook || '';
       document.getElementById('adm-notify-shopping').checked = Boolean(adminDraft.notifyShopping);
+      document.getElementById('adm-notify-scope').value = adminDraft.notifyScope || 'both';
       document.getElementById('adm-notify-days').value = adminDraft.notifyDays ?? 3;
       document.getElementById('push-status-text').textContent = `サーバー登録済みPush端末数: ${adminDraft.stats?.pushCount ?? 0}台`;
 
@@ -5307,6 +5455,7 @@
         ocrAutoRun: document.getElementById('adm-ocr-autorun').checked,
         discordWebhook: document.getElementById('adm-webhook').value.trim(),
         notifyShopping: document.getElementById('adm-notify-shopping').checked,
+        notifyScope: document.getElementById('adm-notify-scope').value,
         notifyDays: Number(document.getElementById('adm-notify-days').value) || 3
       };
 
@@ -5541,20 +5690,10 @@
     async function resetAllData() {
       if (!confirm('選択中ユーザーの全レシート・全収入データを削除します。よろしいですか？')) return;
       const res = await apiFetch('/api/receipts', { method: 'DELETE' });
-      if (res.ok) {
-        await loadAllData();
-        showToast('全データを削除しました');
-      } else {
-        showToast('データの削除に失敗しました');
-      }
+      if (res.ok) showToast('全データを削除しました');
     }
 
-    window.addEventListener('DOMContentLoaded', () => {
-      initApp().catch((err) => {
-        console.error('[InitApp Error]', err);
-        showToast('初期化中にエラーが発生しました');
-      });
-    });
+    initApp();
   </script>
 </body>
 </html>
