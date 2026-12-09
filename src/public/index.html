@@ -619,6 +619,17 @@
     }
     .toast.show { opacity: 1; }
 
+    /* 印刷 / PDF保存用レイアウト */
+    @media print {
+      body { background: #fff !important; color: #000 !important; }
+      header, nav.nav-bar, .toast, .modal-backdrop, .no-print { display: none !important; }
+      .app-shell { display: block !important; }
+      main { max-width: 100% !important; margin: 0 !important; padding: 0 !important; }
+      .tab-panel { display: none !important; }
+      #tab-stats { display: block !important; }
+      .card { box-shadow: none !important; border: 1px solid #cbd5e1 !important; break-inside: avoid; margin-bottom: 10px !important; }
+    }
+
     /* ダークモード (body.dark-mode) */
     body.dark-mode {
       --bg: #0f172a;
@@ -1030,9 +1041,15 @@
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
             <label style="display:inline-flex; align-items:center; gap:6px; margin:0; cursor:pointer; color:var(--text);">
               <input type="checkbox" id="h-select-all" style="width:auto;" onchange="toggleSelectAllHistory(this.checked)" />
-              <span>表示中のレシートをすべて選択（<span id="h-selected-count">0</span>件選択中）</span>
+              <span>すべて選択（<span id="h-selected-count">0</span>件選択中）</span>
             </label>
-            <button type="button" class="btn btn-danger btn-sm" onclick="bulkDeleteSelectedReceipts()">選択したレシートを一括削除</button>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+              <select id="h-bulk-payment" style="width:auto; padding:4px 8px; font-size:0.8rem;"></select>
+              <button type="button" class="btn btn-outline btn-sm" onclick="bulkUpdateReceiptsPayment()">支払方法変更</button>
+              <select id="h-bulk-category" style="width:auto; padding:4px 8px; font-size:0.8rem;"></select>
+              <button type="button" class="btn btn-outline btn-sm" onclick="bulkUpdateReceiptsCategory()">カテゴリ変更</button>
+              <button type="button" class="btn btn-danger btn-sm" onclick="bulkDeleteSelectedReceipts()">一括削除</button>
+            </div>
           </div>
         </div>
         <div class="history-cards-grid" id="history-list"></div>
@@ -1173,8 +1190,16 @@
 
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
-            <h2 style="margin:0;">共有リスト</h2>
-            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <h2 style="margin:0;">共有リスト</h2>
+              <span id="shopping-est-total" class="badge badge-blue">概算合計: ¥0</span>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+              <select id="s-sort-mode" style="width:auto; padding:4px 8px; font-size:0.8rem;" onchange="renderShopping()">
+                <option value="default">並べ替え: 登録順</option>
+                <option value="category">売り場（カテゴリ）別</option>
+                <option value="store">底値店舗別</option>
+              </select>
               <button type="button" class="btn btn-outline btn-sm" onclick="copyShoppingListText()">📋 テキスト一括コピー</button>
               <button type="button" class="btn btn-primary btn-sm" onclick="transferCheckedToReceipt()">チェック済みをレシート入力へ</button>
               <button type="button" class="btn btn-outline btn-sm" onclick="clearCheckedShopping()">チェック済み削除</button>
@@ -1186,6 +1211,15 @@
 
       <!-- 6. 統計・AI家計診断・引き落とし予定・廃棄ランキング・底値 -->
       <section id="tab-stats" class="tab-panel">
+        <div class="card no-print" style="padding:10px 14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div style="display:flex; gap:6px; align-items:center;">
+            <button type="button" class="btn btn-outline btn-sm" onclick="changeMonth(-1)">◀ 前月</button>
+            <strong id="stats-period-label" style="min-width:85px; text-align:center;"></strong>
+            <button type="button" class="btn btn-outline btn-sm" onclick="changeMonth(1)">次月 ▶</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="toggleYearPeriod()">年別切替</button>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" onclick="printHouseholdReport()">🖨️ 月次・年次レポート印刷 / PDF保存</button>
+        </div>
         <div class="summary-grid" id="stats-summary"></div>
 
         <!-- AI家計診断＆節約アドバイス -->
@@ -1347,7 +1381,14 @@
                 <input type="number" id="uset-warn-days" min="0" max="30" />
               </div>
             </div>
-            <div id="uset-card-schedules" style="margin-bottom:10px;"></div>
+            <div class="sub-panel" style="margin-bottom:10px;">
+              <div class="sub-panel-title"><span>💳 クレジットカード・後払い 引き落とし設定</span></div>
+              <div id="uset-card-schedules"></div>
+            </div>
+            <div class="sub-panel" style="margin-bottom:0;">
+              <div class="sub-panel-title"><span>📊 カテゴリ別の月間個別予算（0または空欄で未設定）</span></div>
+              <div id="uset-cat-budgets" class="grid-2"></div>
+            </div>
           </div>
         </div>
       </section>
@@ -1916,6 +1957,31 @@
     </div>
   </div>
 
+  <!-- カスタム確認モーダル（confirm()代替） -->
+  <div id="custom-confirm-modal" class="modal-backdrop" style="z-index:80;">
+    <div class="modal" style="max-width:380px;">
+      <h3 id="cconfirm-title" style="margin-top:0;">確認</h3>
+      <p id="cconfirm-msg" style="font-size:0.88rem; color:var(--text); white-space:pre-line;"></p>
+      <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:14px;">
+        <button type="button" class="btn btn-outline" id="cconfirm-cancel">キャンセル</button>
+        <button type="button" class="btn btn-danger" id="cconfirm-ok">実行する</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- カスタム数値・テキスト入力モーダル（prompt()代替） -->
+  <div id="custom-prompt-modal" class="modal-backdrop" style="z-index:80;">
+    <div class="modal" style="max-width:380px;">
+      <h3 id="cprompt-title" style="margin-top:0;">金額入力</h3>
+      <p id="cprompt-msg" style="font-size:0.85rem; color:var(--muted); margin-top:0;"></p>
+      <input type="number" id="cprompt-input" placeholder="金額（円）を入力" onkeydown="if(event.key==='Enter') document.getElementById('cprompt-ok').click()" />
+      <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:14px;">
+        <button type="button" class="btn btn-outline" id="cprompt-cancel">キャンセル</button>
+        <button type="button" class="btn btn-primary" id="cprompt-ok">確定</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast"></div>
 
   <script>
@@ -1999,12 +2065,15 @@
       if (!newUserId || newUserId === activeUserId) return;
       activeUserId = newUserId;
       localStorage.setItem(ACTIVE_USER_KEY, activeUserId);
+      const u = (appSettings.users || []).find((x) => x.id === activeUserId) || (adminDraft?.users || []).find((x) => x.id === activeUserId);
+      if (u) currentUserName = u.name;
+      userSettingsDraft = null;
+      renderHeaderUserSelector();
       resetForm(true);
       resetIncomeForm();
       checkDraftAvailability();
-      loadAllData();
-      const u = (appSettings.users || []).find((x) => x.id === activeUserId);
-      showToast(`表示ユーザーを「${u ? u.name : activeUserId}」に切り替えました`);
+      loadSettings().then(() => loadAllData());
+      showToast(`表示ユーザーを「${currentUserName || activeUserId}」に切り替えました`);
     }
 
     function renderHeaderUserSelector() {
@@ -2039,7 +2108,7 @@
         </button>`).join('');
     }
 
-    async function openUserSwitchModal() {
+    function openUserSwitchModal() {
       const userInput = document.getElementById('switch-user-input');
       const pwInput = document.getElementById('switch-user-pw-input');
       const errEl = document.getElementById('switch-user-error-msg');
@@ -2086,6 +2155,7 @@
       }
 
       activeUserId = json.userId || activeUserId;
+      currentUserName = json.userName || accountName;
       localStorage.setItem(ACTIVE_USER_KEY, activeUserId);
       closeUserSwitchModal();
       resetForm(true);
@@ -2094,7 +2164,49 @@
       await loadSettings();
       await loadAllData();
       connectSSE();
-      showToast(`「${json.userName || accountName}」に切り替えました`);
+      showToast(`「${currentUserName}」に切り替えました`);
+    }
+
+    function showConfirmDialog(message, title = '確認', okLabel = '実行する') {
+      return new Promise((resolve) => {
+        const modal = document.getElementById('custom-confirm-modal');
+        document.getElementById('cconfirm-title').textContent = title;
+        document.getElementById('cconfirm-msg').textContent = message;
+        const okBtn = document.getElementById('cconfirm-ok');
+        const cancelBtn = document.getElementById('cconfirm-cancel');
+        okBtn.textContent = okLabel;
+        modal.classList.add('open');
+        const cleanup = (val) => {
+          modal.classList.remove('open');
+          okBtn.onclick = null;
+          cancelBtn.onclick = null;
+          resolve(val);
+        };
+        okBtn.onclick = () => cleanup(true);
+        cancelBtn.onclick = () => cleanup(false);
+      });
+    }
+
+    function showPromptNumberDialog(message, title = '金額入力') {
+      return new Promise((resolve) => {
+        const modal = document.getElementById('custom-prompt-modal');
+        const inp = document.getElementById('cprompt-input');
+        document.getElementById('cprompt-title').textContent = title;
+        document.getElementById('cprompt-msg').textContent = message;
+        inp.value = '';
+        modal.classList.add('open');
+        setTimeout(() => inp.focus(), 50);
+        const okBtn = document.getElementById('cprompt-ok');
+        const cancelBtn = document.getElementById('cprompt-cancel');
+        const cleanup = (val) => {
+          modal.classList.remove('open');
+          okBtn.onclick = null;
+          cancelBtn.onclick = null;
+          resolve(val);
+        };
+        okBtn.onclick = () => cleanup(inp.value);
+        cancelBtn.onclick = () => cleanup(null);
+      });
     }
 
     let uiModePref = localStorage.getItem('rm_ui_mode') || 'auto';
@@ -2240,25 +2352,27 @@
         descEl.textContent = 'アカウント名とパスワードを入力してください。';
         userLabelEl.textContent = 'アカウント名';
         userInputEl.placeholder = 'アカウント名を入力';
-        if (userInputEl.value.trim() === 'admin') userInputEl.value = '';
-        pwLabelEl.textContent = 'パスワード';
-        pwInputEl.placeholder = 'パスワード';
-        submitBtnEl.textContent = 'ログイン';
-        toggleBtnEl.textContent = '🛡️ 管理者用ログイン';
       }
     }
-
-    function toggleAdminLoginMode() {
-      isAdminLoginMode = !isAdminLoginMode;
-      updateLoginModalUI();
-      setTimeout(() => document.getElementById('login-user-input')?.focus(), 50);
-    }
-
+    // --- 初期化・認証・SSE ---
     async function initApp() {
       applyThemeMode();
       applyUiMode();
-      if ('serviceWorker' in navigator) {
+      if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
         navigator.serviceWorker.register('/sw.js').catch(() => {});
+      }
+
+      if (!window.location.protocol.startsWith('http')) {
+        authRequired = false;
+        document.getElementById('login-modal').classList.remove('open');
+        document.getElementById('main-app-shell').style.display = '';
+        renderHeaderUserSelector();
+        syncSelectOptionsFromSettings();
+        resetForm(true);
+        resetIncomeForm();
+        checkDraftAvailability();
+        renderAll();
+        return;
       }
 
       const res = await fetch('/api/auth/status');
@@ -2271,6 +2385,94 @@
       }
       if (status.userName) {
         currentUserName = status.userName;
+      }
+
+      document.getElementById('header-logout-btn').style.display = status.authenticated ? 'inline-block' : 'none';
+      document.getElementById('sidebar-logout-btn').style.display = status.authenticated ? 'block' : 'none';
+
+      if (authRequired && !status.authenticated) {
+        isAdminLoginMode = false;
+        updateLoginModalUI();
+        renderAccountCandidates('login-user-candidates', 'login-user-input');
+        document.getElementById('login-modal').classList.add('open');
+        setTimeout(() => document.getElementById('login-user-input').focus(), 50);
+        return;
+      }
+      document.getElementById('login-modal').classList.remove('open');
+
+      await loadSettings();
+      resetForm(true);
+      resetIncomeForm();
+      checkDraftAvailability();
+      await loadAllData();
+      connectSSE();
+    }
+
+    async function submitAppLogin() {
+      const username = document.getElementById('login-user-input').value.trim();
+      const password = document.getElementById('login-pw-input').value;
+      const errEl = document.getElementById('login-error-msg');
+      errEl.textContent = '';
+
+      if (!username) {
+        errEl.textContent = isAdminLoginMode ? '管理者ユーザー名を入力してください' : 'アカウント名を入力してください';
+        document.getElementById('login-user-input').focus();
+        return;
+      }
+
+      const endpoint = isAdminLoginMode ? '/api/admin/login' : '/api/auth/login';
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password })
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        errEl.textContent = json.error || 'アカウント名またはパスワードが正しくありません';
+        return;
+      }
+
+      if (json.userId) {
+        activeUserId = json.userId;
+        localStorage.setItem(ACTIVE_USER_KEY, activeUserId);
+      }
+      if (json.userName) {
+        currentUserName = json.userName;
+      }
+      if (isAdminLoginMode) {
+        isAdminUnlocked = true;
+      }
+
+      document.getElementById('login-pw-input').value = '';
+      isAdminLoginMode = false;
+      document.getElementById('login-modal').classList.remove('open');
+      await initApp();
+      if (isAdminUnlocked) await openAdminModal();
+    }
+
+    async function logoutApp() {
+      await fetch('/api/auth/logout', { method: 'POST' });
+      if (eventSource) eventSource.close();
+      isAdminUnlocked = false;
+      currentUserName = '';
+      userSettingsDraft = null;
+      closeAdminModal();
+      await initApp();
+      if (!authRequired) showToast('ログアウトしました');
+    }
+
+    async function loadSettings() {
+      const res = await apiFetch('/api/settings');
+      if (res.status === 401) {
+        isAdminLoginMode = false;
+        updateLoginModalUI();
+        document.getElementById('login-modal').classList.add('open');
+        return;
+      }
+      if (res.ok) {
+        appSettings = await res.json();
+        if (appSettings.currentUserName) currentUserName = appSettings.currentUserName;
+        userSettingsDraft = null;
       }
       renderHeaderUserSelector();
       syncSelectOptionsFromSettings();
@@ -2724,11 +2926,22 @@
       const curPayer = payerSel.value;
       payerSel.innerHTML = '<option value="">すべての購入者</option>' + (appSettings.payers || ['自分']).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
       payerSel.value = curPayer;
+
+      const bulkPaySel = document.getElementById('h-bulk-payment');
+      if (bulkPaySel) {
+        bulkPaySel.innerHTML = '<option value="">支払方法を選択...</option>' + appSettings.paymentMethods.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
+      }
+      const bulkCatSel = document.getElementById('h-bulk-category');
+      if (bulkCatSel) {
+        bulkCatSel.innerHTML = '<option value="">カテゴリを選択...</option>' + appSettings.categories.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+      }
     }
 
     function switchTab(name) {
+      activeTabName = name;
       document.querySelectorAll('nav.nav-bar button[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
       document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${name}`));
+      if (name === 'usersettings') renderUserSettingsPanel();
       renderAll();
     }
 
@@ -2794,7 +3007,7 @@
     }
 
     async function deleteIncome(id) {
-      if (!confirm('この収入記録を削除しますか？')) return;
+      if (!(await showConfirmDialog('この収入記録を削除しますか？', '収入の削除', '削除する'))) return;
       await apiFetch(`/api/incomes/${id}`, { method: 'DELETE' });
       showToast('収入を削除しました');
     }
@@ -3486,7 +3699,7 @@
     async function bulkDeleteSelectedReceipts() {
       const ids = [...selectedHistoryIds];
       if (ids.length === 0) return showToast('削除するレシートにチェックを入れてください');
-      if (!confirm(`選択した ${ids.length} 件のレシートを削除しますか？`)) return;
+      if (!(await showConfirmDialog(`選択した ${ids.length} 件のレシートを削除しますか？`, '一括削除', '削除する'))) return;
       await Promise.all(ids.map((id) => apiFetch(`/api/receipts/${id}`, { method: 'DELETE' })));
       selectedHistoryIds.clear();
       const selAll = document.getElementById('h-select-all');
@@ -3494,6 +3707,41 @@
       const cntEl = document.getElementById('h-selected-count');
       if (cntEl) cntEl.textContent = '0';
       showToast(`${ids.length} 件のレシートを削除しました`);
+    }
+
+    async function bulkUpdateReceiptsPayment() {
+      const ids = [...selectedHistoryIds];
+      const nextPay = document.getElementById('h-bulk-payment')?.value;
+      if (ids.length === 0) return showToast('変更するレシートにチェックを入れてください');
+      if (!nextPay) return showToast('変更先の支払方法を選択してください');
+      for (const id of ids) {
+        const r = receipts.find((x) => x.id === id);
+        if (!r) continue;
+        await apiFetch(`/api/receipts/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...r, paymentMethod: nextPay })
+        });
+      }
+      showToast(`${ids.length} 件の支払方法を「${nextPay}」に変更しました`);
+    }
+
+    async function bulkUpdateReceiptsCategory() {
+      const ids = [...selectedHistoryIds];
+      const nextCat = document.getElementById('h-bulk-category')?.value;
+      if (ids.length === 0) return showToast('変更するレシートにチェックを入れてください');
+      if (!nextCat) return showToast('変更先のカテゴリを選択してください');
+      for (const id of ids) {
+        const r = receipts.find((x) => x.id === id);
+        if (!r) continue;
+        const nextItems = (r.items || []).map((it) => ({ ...it, category: nextCat }));
+        await apiFetch(`/api/receipts/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...r, items: nextItems })
+        });
+      }
+      showToast(`${ids.length} 件の商品カテゴリを「${nextCat}」に一括変更しました`);
     }
 
     function editReceipt(id) {
@@ -3526,7 +3774,7 @@
     }
 
     async function deleteReceipt(id) {
-      if (!confirm('このレシートを削除しますか？')) return;
+      if (!(await showConfirmDialog('このレシートを削除しますか？', 'レシート削除', '削除する'))) return;
       await apiFetch(`/api/receipts/${id}`, { method: 'DELETE' });
       showToast('削除しました');
     }
@@ -3966,7 +4214,7 @@
     }
 
     async function deleteStockItem(id) {
-      if (!confirm('この常備品ストックを削除しますか？')) return;
+      if (!(await showConfirmDialog('この常備品ストックを削除しますか？', 'ストック削除', '削除する'))) return;
       await apiFetch(`/api/stocks/${id}`, { method: 'DELETE' });
       showToast('削除しました');
     }
@@ -3978,6 +4226,15 @@
         body: JSON.stringify({ name, category, note, qty: 1 })
       });
       showToast(`「${name}」を買い物リストに追加しました`);
+    }
+
+    async function repeatBuyToShopping(name, category, storage) {
+      await apiFetch('/api/shopping', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, category: category || 'その他', storage: storage || '冷蔵', qty: 1 })
+      });
+      showToast(`「${name}」を買い物リストに再登録しました`);
     }
 
     function renderStocks() {
@@ -4136,14 +4393,15 @@
       box.style.display = 'block';
       box.textContent = '献立を作成中...';
 
-      const res = await apiFetch('/api/recipe-suggest', {
+      const res = await apiFetch('/api/ai-menu', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ingredients: list })
       });
       const json = await res.json();
       if (!res.ok) { box.textContent = json.error || '提案に失敗しました'; return; }
-      box.textContent = `【${json.source}】\n${json.text}`;
+      const menus = json.menus || [];
+      box.textContent = `【${json.source}】\n` + menus.map((m, i) => `${i + 1}. ${m.title}（${m.time}）: ${m.description}`).join('\n\n');
     }
 
     function renderExpiry() {
@@ -4199,6 +4457,7 @@
               ${it.status === 'active' && remQty > 1 ? `<button type="button" class="btn btn-warn btn-sm" onclick="consumeOneItem('${it.receiptId}','${it.id}')">-1消費</button>` : ''}
               ${it.status !== 'consumed' ? `<button type="button" class="btn btn-success btn-sm" onclick="setItemStatus('${it.receiptId}','${it.id}','consumed')">${remQty > 1 ? '全消費' : '消費'}</button>` : ''}
               ${it.status !== 'consumed' ? `<button type="button" class="btn btn-primary btn-sm" onclick='setItemStatus("${it.receiptId}","${it.id}","consumed",true,${infoJson})'>消費＋買物</button>` : ''}
+              <button type="button" class="btn btn-outline btn-sm" onclick="repeatBuyToShopping('${esc(it.name)}','${esc(it.category)}','${esc(it.storage)}')">＋買物再登録</button>
               ${it.status !== 'wasted' ? `<button type="button" class="btn btn-danger btn-sm" onclick="setItemStatus('${it.receiptId}','${it.id}','wasted')">廃棄</button>` : ''}
               ${it.status !== 'active' ? `<button type="button" class="btn btn-outline btn-sm" onclick="setItemStatus('${it.receiptId}','${it.id}','active')">戻す</button>` : ''}
             </div>
@@ -4292,7 +4551,13 @@
         await navigator.clipboard.writeText(text);
         showToast('買い物リストをクリップボードにコピーしました');
       } catch {
-        showToast('コピーに失敗しました');
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+        showToast('買い物リストをコピーしました');
       }
     }
 
@@ -4323,20 +4588,54 @@
     function renderShopping() {
       renderShoppingTemplates();
       const el = document.getElementById('shopping-list');
+      const estEl = document.getElementById('shopping-est-total');
+      const sortMode = document.getElementById('s-sort-mode')?.value || 'default';
+      const statsMap = getProductStatsMap();
+
+      const unchecked = shoppingList.filter((s) => !s.checked);
+      const estSum = unchecked.reduce((sum, s) => {
+        const st = statsMap.get(s.name);
+        const unit = st ? (st.minPrice > 0 ? st.minPrice : st.avgPrice) : 0;
+        return sum + unit * (Math.max(1, Number(s.qty) || 1));
+      }, 0);
+      if (estEl) estEl.textContent = `未購入概算: ${yen(estSum)}`;
+
       if (shoppingList.length === 0) {
         el.innerHTML = '<p style="text-align:center; color:var(--muted); margin:8px 0;">買い物リストは空です</p>';
         return;
       }
-      const statsMap = getProductStatsMap();
-      el.innerHTML = shoppingList.map((s) => {
+
+      const sortedList = [...shoppingList].sort((a, b) => {
+        if (Boolean(a.checked) !== Boolean(b.checked)) return a.checked ? 1 : -1;
+        if (sortMode === 'category') {
+          return String(a.category || 'その他').localeCompare(String(b.category || 'その他'), 'ja');
+        }
+        if (sortMode === 'store') {
+          const sa = statsMap.get(a.name)?.minStore || '未指定';
+          const sb = statsMap.get(b.name)?.minStore || '未指定';
+          return sa.localeCompare(sb, 'ja');
+        }
+        return 0;
+      });
+
+      let lastGroup = null;
+      el.innerHTML = sortedList.map((s) => {
         const st = statsMap.get(s.name);
+        let groupHeader = '';
+        if (!s.checked && (sortMode === 'category' || sortMode === 'store')) {
+          const grp = sortMode === 'category' ? (s.category || 'その他') : (st?.minStore || '店舗履歴なし');
+          if (grp !== lastGroup) {
+            lastGroup = grp;
+            groupHeader = `<div style="font-size:0.78rem; font-weight:800; color:var(--primary); background:#eff6ff; padding:4px 10px; border-radius:6px; margin:8px 0 4px;">${sortMode === 'category' ? '📂 売り場: ' : '🏪 最安店舗: '}${esc(grp)}</div>`;
+          }
+        }
         const bestTag = st && st.minPrice > 0
           ? `<span class="badge badge-blue">底値: ${esc(st.minStore)} ${yen(st.minPrice)}</span>`
           : '';
         const wasteTag = st && st.wasteCount > 0
           ? `<span class="badge badge-danger">廃棄${st.wasteCount}回</span>`
           : '';
-        return `
+        return `${groupHeader}
           <div class="line-row">
             <label style="display:flex; align-items:center; gap:10px; margin:0; cursor:pointer; font-size:0.95rem; color:var(--text);">
               <input type="checkbox" style="width:18px; height:18px;" ${s.checked ? 'checked' : ''} onchange="toggleShopping('${s.id}', this.checked)" />
@@ -4382,7 +4681,7 @@
     }
 
     async function promptCustomSavings(id, title) {
-      const raw = prompt(`「${title}」に追加する積立金額（円）を入力してください（マイナスで減額も可）:`);
+      const raw = await showPromptNumberDialog(`「${title}」に追加する積立金額（円）を入力してください（マイナスで減額も可）`, '積立金額の指定');
       if (raw === null) return;
       const num = Math.round(Number(raw));
       if (!num || isNaN(num)) return showToast('有効な数値を入力してください');
@@ -4390,7 +4689,7 @@
     }
 
     async function deleteSavingsGoal(id) {
-      if (!confirm('この貯金目標を削除しますか？')) return;
+      if (!(await showConfirmDialog('この貯金目標を削除しますか？', '貯金目標の削除', '削除する'))) return;
       await apiFetch(`/api/goals/${id}`, { method: 'DELETE' });
       showToast('貯金目標を削除しました');
     }
@@ -4517,7 +4816,7 @@
       if (bills.length === 0) {
         el.innerHTML = `
           <h2>クレジットカード・後払い 引き落とし予定額</h2>
-          <p style="color:var(--muted); margin:0; font-size:0.86rem;">有効な締め日・引き落とし日設定がありません。管理画面の「カード引落設定」タブから設定できます。</p>
+          <p style="color:var(--muted); margin:0; font-size:0.86rem;">有効な締め日・引き落とし日設定がありません。ユーザー設定または管理画面の「カード引落設定」から設定できます。</p>
         `;
         return;
       }
@@ -4576,7 +4875,15 @@
       }).join('');
     }
 
+    function printHouseholdReport() {
+      window.print();
+    }
+
     function renderStats() {
+      const periodLabelText = periodMode === 'all' ? '全期間' : periodMode === 'year' ? `${selectedMonth.slice(0, 4)}年` : selectedMonth;
+      const statsPeriodLbl = document.getElementById('stats-period-label');
+      if (statsPeriodLbl) statsPeriodLbl.textContent = periodLabelText;
+
       const target = receipts.filter((r) => !r.isDraft && matchesSelectedPeriod(r.date));
       const targetIncomes = incomes.filter((i) => matchesSelectedPeriod(i.date));
 
@@ -4615,7 +4922,6 @@
         });
       });
       const rate = consumed + wasted > 0 ? Math.round((consumed / (consumed + wasted)) * 100) : 100;
-      const periodLabelText = periodMode === 'all' ? '全期間' : periodMode === 'year' ? `${selectedMonth.slice(0, 4)}年` : selectedMonth;
 
       document.getElementById('stats-summary').innerHTML = `
         <div class="stat-card"><div class="label">対象期間</div><div class="val" style="font-size:1rem;">${periodLabelText}</div></div>
@@ -4974,6 +5280,57 @@
               </div>
               <button type="button" class="btn btn-danger btn-sm" onclick="userSettingsDraft.shoppingTemplates.splice(${idx},1); renderUserSettingsPanel();">削除</button>
             </div>`).join('');
+
+      // ユーザー別カード引落設定
+      const cardWrap = document.getElementById('uset-card-schedules');
+      if (cardWrap) {
+        const methods = userSettingsDraft.paymentMethods || [];
+        const schedules = userSettingsDraft.paymentSchedules || {};
+        cardWrap.innerHTML = methods.map((m) => {
+          const rule = schedules[m] || { enabled: false, closingDay: 31, payMonthOffset: 1, payDay: 27 };
+          return `
+            <div style="border-bottom:1px solid var(--border); padding:8px 0;">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                <strong>${esc(m)}</strong>
+                <label style="display:inline-flex; align-items:center; gap:5px; margin:0; cursor:pointer; color:var(--text);">
+                  <input type="checkbox" class="ucs-enabled" data-method="${esc(m)}" ${rule.enabled ? 'checked' : ''} style="width:auto;" />
+                  引落集計を有効にする
+                </label>
+              </div>
+              <div class="grid-3">
+                <div>
+                  <label>締め日（31＝末日）</label>
+                  <input type="number" class="ucs-close" data-method="${esc(m)}" min="1" max="31" value="${rule.closingDay}" oninput="clampDayInput(this)" onblur="clampDayInput(this, true)" />
+                </div>
+                <div>
+                  <label>引き落とし月</label>
+                  <select class="ucs-offset" data-method="${esc(m)}">
+                    <option value="0" ${Number(rule.payMonthOffset) === 0 ? 'selected' : ''}>当月</option>
+                    <option value="1" ${Number(rule.payMonthOffset) === 1 ? 'selected' : ''}>翌月</option>
+                    <option value="2" ${Number(rule.payMonthOffset) === 2 ? 'selected' : ''}>翌々月</option>
+                  </select>
+                </div>
+                <div>
+                  <label>引き落とし日</label>
+                  <input type="number" class="ucs-payday" data-method="${esc(m)}" min="1" max="31" value="${rule.payDay}" oninput="clampDayInput(this)" onblur="clampDayInput(this, true)" />
+                </div>
+              </div>
+            </div>`;
+        }).join('');
+      }
+
+      // ユーザー別カテゴリ予算
+      const catBWrap = document.getElementById('uset-cat-budgets');
+      if (catBWrap) {
+        const cats = userSettingsDraft.categories || [];
+        const budgets = userSettingsDraft.categoryBudgets || {};
+        catBWrap.innerHTML = cats.map((c) => `
+          <div>
+            <label>${esc(c)}</label>
+            <input type="number" class="ucb-input" data-cat="${esc(c)}" min="0" step="1000" value="${budgets[c] || ''}" placeholder="未設定" />
+          </div>
+        `).join('');
+      }
     }
 
     function addUserQuickPreset() {
@@ -5029,7 +5386,7 @@
     }
 
     async function deleteUserRecurring(id) {
-      if (!confirm('この固定費を削除しますか？')) return;
+      if (!(await showConfirmDialog('この固定費を削除しますか？', '固定費の削除', '削除する'))) return;
       await apiFetch(`/api/recurring/${id}`, { method: 'DELETE' });
       await loadAllData();
       renderUserSettingsPanel();
@@ -5089,9 +5446,31 @@
 
     async function saveCurrentUserSettings() {
       if (!userSettingsDraft) return;
+      const nextSchedules = {};
+      document.querySelectorAll('#uset-card-schedules .ucs-enabled').forEach((chk) => {
+        const m = chk.dataset.method;
+        const closeEl = document.querySelector(`#uset-card-schedules .ucs-close[data-method="${CSS.escape(m)}"]`);
+        const offsetEl = document.querySelector(`#uset-card-schedules .ucs-offset[data-method="${CSS.escape(m)}"]`);
+        const paydayEl = document.querySelector(`#uset-card-schedules .ucs-payday[data-method="${CSS.escape(m)}"]`);
+        nextSchedules[m] = {
+          enabled: chk.checked,
+          closingDay: Math.min(31, Math.max(1, Number(closeEl?.value) || 31)),
+          payMonthOffset: Number(offsetEl?.value ?? 1),
+          payDay: Math.min(31, Math.max(1, Number(paydayEl?.value) || 27))
+        };
+      });
+
+      const nextCatBudgets = {};
+      document.querySelectorAll('#uset-cat-budgets .ucb-input').forEach((inp) => {
+        const val = Math.max(0, Math.round(Number(inp.value) || 0));
+        if (val > 0) nextCatBudgets[inp.dataset.cat] = val;
+      });
+
       const payload = {
         monthlyBudget: Math.max(0, Number(document.getElementById('uset-monthly-budget').value) || 0),
         expiryWarnDays: Number(document.getElementById('uset-warn-days').value) || 3,
+        categoryBudgets: nextCatBudgets,
+        paymentSchedules: nextSchedules,
         quickPresets: userSettingsDraft.quickPresets || [],
         storeSales: userSettingsDraft.storeSales || [],
         shoppingTemplates: userSettingsDraft.shoppingTemplates || []
@@ -5152,7 +5531,7 @@
     }
 
     async function clearAuditLogs() {
-      if (!confirm('監査ログをすべて消去しますか？')) return;
+      if (!(await showConfirmDialog('監査ログをすべて消去しますか？', '監査ログ消去', '消去する'))) return;
       await apiFetch('/api/admin/audit-logs', { method: 'DELETE' });
       await loadAuditLogs();
       showToast('監査ログを消去しました');
@@ -5802,7 +6181,7 @@
       const fromStore = document.getElementById('adm-merge-from').value;
       const toStore = document.getElementById('adm-merge-to').value.trim();
       if (!fromStore || !toStore) return showToast('統合元と統合先の店舗名を指定してください');
-      if (!confirm(`「${fromStore}」のレシートをすべて「${toStore}」に統合しますか？`)) return;
+      if (!(await showConfirmDialog(`「${fromStore}」のレシートをすべて「${toStore}」に統合しますか？`, '店舗名の統合', '統合する'))) return;
 
       const res = await apiFetch('/api/admin/merge-stores', {
         method: 'POST',
@@ -5820,7 +6199,7 @@
       const fromName = document.getElementById('adm-item-merge-from').value;
       const toName = document.getElementById('adm-item-merge-to').value.trim();
       if (!fromName || !toName) return showToast('統合元と統合先の商品名を指定してください');
-      if (!confirm(`「${fromName}」の履歴をすべて「${toName}」に統合しますか？`)) return;
+      if (!(await showConfirmDialog(`「${fromName}」の履歴をすべて「${toName}」に統合しますか？`, '商品名の統合', '統合する'))) return;
 
       const res = await apiFetch('/api/admin/merge-items', {
         method: 'POST',
@@ -6076,7 +6455,7 @@
     }
 
     async function resetAllData() {
-      if (!confirm('選択中ユーザーの全レシート・全収入データを削除します。よろしいですか？')) return;
+      if (!(await showConfirmDialog('選択中ユーザーの全レシート・全収入データを削除します。よろしいですか？', '全データ削除', 'すべて削除'))) return;
       const res = await apiFetch('/api/receipts', { method: 'DELETE' });
       if (res.ok) showToast('全データを削除しました');
     }
