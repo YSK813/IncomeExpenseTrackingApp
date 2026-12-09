@@ -1381,7 +1381,8 @@
           <div class="card" id="stats-wasted-list"></div>
         </div>
       </section>
-<!-- 7. ユーザー個別設定タブ -->
+
+      <!-- 7. ユーザー個別設定タブ -->
       <section id="tab-usersettings" class="tab-panel">
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
@@ -3027,6 +3028,7 @@
       await apiFetch(`/api/incomes/${id}`, { method: 'DELETE' });
       showToast('収入を削除しました');
     }
+
     let barcodeTarget = 'entry';
     let barcodeStream = null;
     let barcodeScanTimer = null;
@@ -3207,7 +3209,10 @@
       }
 
       const res = await apiFetch('/api/upload', { method: 'POST', body: fd });
-      if (!res.ok) return showToast('画像のアップロードに失敗しました');
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        return showToast(errJson.error || '画像のアップロードに失敗しました');
+      }
       const { imagePath } = await res.json();
       setFormImage(imagePath);
       saveDraft();
@@ -5603,7 +5608,7 @@
               ${isCurrent ? '<span class="badge badge-ok">表示中</span>' : ''}
             </div>
             <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap;">
-              <input type="text" class="user-pw-edit" data-idx="${idx}" value="${esc(u.password || '')}" placeholder="ログインPW（4文字以上）" style="width:140px; padding:4px 8px; font-size:0.8rem;" />
+              <input type="password" class="user-pw-edit" data-idx="${idx}" value="" placeholder="PWリセット（変更時のみ4文字以上）" autocomplete="new-password" style="width:185px; padding:4px 8px; font-size:0.8rem;" />
               ${!isCurrent ? `<button type="button" class="btn btn-outline btn-sm" onclick="switchActiveUser('${esc(u.id)}'); renderUsersEditor();">切替</button>` : ''}
               ${u.id !== 'default' ? `<button type="button" class="btn btn-danger btn-sm" onclick="removeAppUser(${idx})">削除</button>` : ''}
             </div>
@@ -5840,8 +5845,8 @@
       if (!adminDraft) return;
       for (const u of adminDraft.users || []) {
         if (!u.name || !u.name.trim()) return showToast('アカウント名が空のユーザーがあります');
-        if (!u.password || u.password.trim().length < 4) {
-          return showToast(`ユーザー「${u.name}」のパスワードは4文字以上で必須入力です`);
+        if (u.password && u.password.trim().length < 4) {
+          return showToast(`ユーザー「${u.name}」の新しいパスワードは4文字以上にしてください`);
         }
       }
 
