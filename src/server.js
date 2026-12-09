@@ -3,7 +3,6 @@ const express = require('express');
 const Database = require('better-sqlite3');
 const multer = require('multer');
 const cron = require('node-cron');
-const webpush = require('web-push');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -164,13 +163,6 @@ db.exec(`
     last_posted_ym TEXT DEFAULT ''
   );
 
-  CREATE TABLE IF NOT EXISTS push_subscriptions (
-    endpoint TEXT PRIMARY KEY,
-    user_id TEXT DEFAULT 'default',
-    subscription_json TEXT NOT NULL,
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP
-  );
-
   CREATE TABLE IF NOT EXISTS audit_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     timestamp TEXT NOT NULL,
@@ -245,13 +237,12 @@ ensureColumns('stock_items', [['user_id', "TEXT DEFAULT 'default'"]]);
 ensureColumns('savings_goals', [['user_id', "TEXT DEFAULT 'default'"]]);
 ensureColumns('recurring_expenses', [['user_id', "TEXT DEFAULT 'default'"]]);
 ensureColumns('recurring_incomes', [['user_id', "TEXT DEFAULT 'default'"]]);
-ensureColumns('push_subscriptions', [['user_id', "TEXT DEFAULT 'default'"]]);
 ensureColumns('user_settings', [
   ['settings_json', "TEXT DEFAULT '{}'"],
   ['value_json', "TEXT DEFAULT '{}'"]
 ]);
 
-// 旧カラム value_json から settings_json への片方向マイグレーション（A-3）
+// 旧カラム value_json から settings_json への片方向マイグレーション
 try {
   db.exec(`
     UPDATE user_settings
@@ -342,6 +333,7 @@ function clearLoginFailure(req, scope) {
 
 // --- アプリ設定管理（全体設定 ＆ ユーザー別個別設定） ---
 const DEFAULT_USER_PREFS = {
+  avatarIcon: '👤',
   payers: ['自分'],
   defaultPayer: '自分',
   categories: [
@@ -384,11 +376,7 @@ const DEFAULT_SETTINGS = {
   ...DEFAULT_USER_PREFS,
   ocrEngine: 'transformers',
   ocrMaxSide: Number(process.env.OCR_MAX_IMAGE_SIDE || 1260),
-  ocrAutoRun: true,
-  discordWebhook: (process.env.DISCORD_WEBHOOK_URL || '').trim(),
-  notifyShopping: false,
-  vapidPublicKey: '',
-  vapidPrivateKey: ''
+  ocrAutoRun: true
 };
 
 function getAppSettings() {
@@ -455,6 +443,9 @@ function findUserByAccountName(accountInput) {
 
 function sanitizeUserPrefsPayload(body, basePrefs) {
   const out = {};
+  if (typeof body.avatarIcon === 'string' && body.avatarIcon.trim()) {
+    out.avatarIcon = body.avatarIcon.trim().slice(0, 8);
+  }
   if (Array.isArray(body.payers) && body.payers.length > 0) out.payers = body.payers;
   if (typeof body.defaultPayer === 'string') out.defaultPayer = body.defaultPayer;
   if (Array.isArray(body.categories) && body.categories.length > 0) out.categories = body.categories;
@@ -613,39 +604,6 @@ function saveAppSettings(partial) {
   tx(partial);
 }
 
-// --- Web Push (VAPID) 初期化 ---
-function initWebPush() {
-  let s = getAppSettings();
-  if (!s.vapidPublicKey || !s.vapidPrivateKey) {
-    const keys = webpush.generateVAPIDKeys();
-    saveAppSettings({ vapidPublicKey: keys.publicKey, vapidPrivateKey: keys.privateKey });
-    s = getAppSettings();
-  }
-  webpush.setVapidDetails('mailto:receipt-app@localhost.local', s.vapidPublicKey, s.vapidPrivateKey);
-  return s.vapidPublicKey;
-}
-const VAPID_PUBLIC_KEY = initWebPush();
-
-async function sendWebPushToAll(payloadObj) {
-  const rows = db.prepare('SELECT endpoint, subscription_json FROM push_subscriptions').all();
-  if (rows.length === 0) return 0;
-  const body = JSON.stringify(payloadObj);
-  let sent = 0;
-
-  for (const row of rows) {
-    try {
-      const sub = JSON.parse(row.subscription_json);
-      await webpush.sendNotification(sub, body);
-      sent++;
-    } catch (err) {
-      if (err.statusCode === 404 || err.statusCode === 410) {
-        db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(row.endpoint);
-      }
-    }
-  }
-  return sent;
-}
-
 // --- SSE（ユーザー別リアルタイム同期） ---
 const sseClients = new Set();
 
@@ -670,7 +628,6 @@ function getAdminToken() {
   return crypto.createHash('sha256').update(`receipt-admin:${adminUser}:${pw}`).digest('hex');
 }
 
-// Cookie デコード例外防止（B-5）
 function parseCookies(req) {
   const header = req.headers.cookie || '';
   const map = {};
@@ -819,19 +776,16 @@ app.post('/api/admin/login', (req, res) => {
   const expectedAdminUser = String(s.adminUsername || ENV_ADMIN_USERNAME).trim();
   const currentPw = String(s.adminPassword || ENV_ADMIN_PASSWORD);
   const users = getUsersList();
-  const matchedUser = findUserByAccountName(inputAdminUser);
 
-  const isAdminUserValid = Boolean(inputAdminUser) && (
-    inputAdminUser.toLowerCase() === expectedAdminUser.toLowerCase() ||
-    inputAdminUser.toLowerCase() === 'admin' ||
-    Boolean(matchedUser)
-  );
+  // 管理者ユーザー名と管理パスワードが完全一致する場合のみ許可（一般ユーザー名でのログインを禁止）
+  const isAdminUserValid = Boolean(inputAdminUser) &&
+    inputAdminUser.toLowerCase() === expectedAdminUser.toLowerCase();
 
   if (isAdminUserValid && inputPw === currentPw) {
     clearLoginFailure(req, 'admin');
     const cookies = parseCookies(req);
-    const sessionUser = users.find((u) => u.id === (cookies.rm_user || 'default'));
-    const targetUser = matchedUser || sessionUser || users[0];
+    const sessionUser = users.find((u) => u.id === (cookies.rm_user || ''));
+    const targetUser = sessionUser || users[0];
     writeAuditLog(req, 'ADMIN_LOGIN', `管理者「${inputAdminUser}」ログイン成功（表示ユーザー: ${targetUser.name}）`);
 
     const respCookies = [
@@ -875,43 +829,7 @@ app.delete('/api/admin/audit-logs', requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
-// --- Web Push 購読・解除・テスト API ---
-app.get('/api/push/vapid-public-key', requireAuth, (req, res) => {
-  res.json({ publicKey: VAPID_PUBLIC_KEY });
-});
-
-app.post('/api/push/subscribe', requireAuth, (req, res) => {
-  const userId = resolveUserId(req);
-  const sub = req.body;
-  if (!sub || !sub.endpoint) return res.status(400).json({ error: '不正な購読データです' });
-  db.prepare(`
-    INSERT INTO push_subscriptions (endpoint, user_id, subscription_json)
-    VALUES (?, ?, ?)
-    ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, subscription_json = excluded.subscription_json
-  `).run(sub.endpoint, userId, JSON.stringify(sub));
-  res.json({ ok: true });
-});
-
-app.post('/api/push/unsubscribe', requireAuth, (req, res) => {
-  const { endpoint } = req.body || {};
-  if (!endpoint || typeof endpoint !== 'string') {
-    return res.status(400).json({ error: '解除対象のエンドポイントがありません' });
-  }
-  db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint.trim());
-  res.json({ ok: true });
-});
-
-app.post('/api/push/test', requireAuth, async (req, res) => {
-  const userId = resolveUserId(req);
-  const count = await sendWebPushToAll({
-    title: 'テストPush通知（レシート＆賞味期限）',
-    body: `ユーザー(${userId}) 宛てのテスト通知です。`,
-    url: '/'
-  });
-  res.json({ ok: true, sent: count });
-});
-
-// --- 設定 API（全体 ＆ ユーザー個別） ---
+// --- 設定 API（全体 ＆ ユーザー個別 ＆ 個人パスワード変更） ---
 app.get('/api/settings', requireAuth, (req, res) => {
   res.json(getPublicSettings(req));
 });
@@ -922,6 +840,37 @@ app.post('/api/user-settings', requireAuth, (req, res) => {
   saveUserSettings(userId, body);
   writeAuditLog(req, 'USER_SETTINGS_UPDATE', `[${userId}] 個別ユーザー設定を更新`);
   broadcastUpdate('settings', userId);
+  res.json({ ok: true });
+});
+
+app.post('/api/user/password', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  const { currentPassword, newPassword } = req.body || {};
+  const curPw = String(currentPassword || '');
+  const nextPw = String(newPassword || '').trim();
+
+  if (!curPw) return res.status(400).json({ error: '現在のパスワードを入力してください' });
+  if (nextPw.length < 4) return res.status(400).json({ error: '新しいパスワードは4文字以上で入力してください' });
+
+  const users = getUsersList();
+  const idx = users.findIndex((u) => u.id === userId);
+  if (idx === -1) return res.status(404).json({ error: 'ユーザーが見つかりません' });
+
+  const targetUser = users[idx];
+  if (curPw !== targetUser.password) {
+    writeAuditLog(req, 'USER_PW_CHANGE_FAIL', `[${userId}] 現在のパスワード不一致`);
+    return res.status(401).json({ error: '現在のパスワードが正しくありません' });
+  }
+
+  users[idx] = { ...targetUser, password: nextPw };
+  saveAppSettings({ users });
+  upsertUserProfiles(users);
+  writeAuditLog(req, 'USER_PW_CHANGE', `[${userId}] 個人パスワードを変更`);
+
+  res.setHeader('Set-Cookie', [
+    `rm_auth=${getAppAuthToken(targetUser.id, nextPw)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000`,
+    `rm_user=${encodeURIComponent(targetUser.id)}; SameSite=Lax; Path=/; Max-Age=2592000`
+  ]);
   res.json({ ok: true });
 });
 
@@ -943,12 +892,11 @@ function getStorageStats() {
   const incomeCount = db.prepare('SELECT COUNT(*) AS c FROM incomes').get().c;
   const itemCount = db.prepare('SELECT COUNT(*) AS c FROM items').get().c;
   const barcodeCount = db.prepare('SELECT COUNT(*) AS c FROM barcode_master').get().c;
-  const pushCount = db.prepare('SELECT COUNT(*) AS c FROM push_subscriptions').get().c;
   const stores = db.prepare('SELECT store, COUNT(*) AS count FROM receipts GROUP BY store ORDER BY count DESC').all();
   const itemNames = db.prepare('SELECT name, COUNT(*) AS count FROM items GROUP BY name ORDER BY count DESC').all();
 
   return {
-    dbSizeKB, receiptCount, incomeCount, itemCount, barcodeCount, pushCount,
+    dbSizeKB, receiptCount, incomeCount, itemCount, barcodeCount,
     uploadCount: uploadFiles.length,
     uploadSizeMB: (totalUploadBytes / (1024 * 1024)).toFixed(2),
     unusedCount,
@@ -973,8 +921,6 @@ app.get('/api/admin/settings', requireAdmin, (req, res) => {
     users: getUsersList(),
     requireAppAuth: Boolean(s.requireAppAuth),
     adminUsername: String(s.adminUsername || ENV_ADMIN_USERNAME),
-    discordWebhook: s.discordWebhook || '',
-    notifyShopping: Boolean(s.notifyShopping),
     backups,
     stats: getStorageStats(),
     lanAddresses: getLanAddresses().map((ip) => `http://${ip}:${PORT}`)
@@ -1024,8 +970,6 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
   if (body.ocrEngine === 'transformers' || body.ocrEngine === 'tesseract') updates.ocrEngine = body.ocrEngine;
   if (body.ocrMaxSide !== undefined) updates.ocrMaxSide = Math.min(2400, Math.max(480, Number(body.ocrMaxSide) || 1260));
   if (typeof body.ocrAutoRun === 'boolean') updates.ocrAutoRun = body.ocrAutoRun;
-  if (typeof body.discordWebhook === 'string') updates.discordWebhook = body.discordWebhook.trim();
-  if (typeof body.notifyShopping === 'boolean') updates.notifyShopping = body.notifyShopping;
 
   if (typeof body.newAdminPassword === 'string' && body.newAdminPassword.trim().length > 0) {
     updates.adminPassword = body.newAdminPassword.trim();
@@ -1246,8 +1190,49 @@ app.get('/api/barcodes/:code', requireAuth, (req, res) => {
   });
 });
 
+app.post('/api/barcodes', requireAdmin, (req, res) => {
+  const {
+    janCode,
+    name,
+    unitPrice = 0,
+    taxMode = 'inc',
+    category = 'その他',
+    storage = '冷蔵',
+    shelfDays = null
+  } = req.body || {};
+
+  const code = String(janCode || '').trim();
+  const cleanName = String(name || '').trim();
+  if (!code || !cleanName) {
+    return res.status(400).json({ error: 'JANコードと商品名は必須です' });
+  }
+  const priceNum = Math.max(0, Math.round(Number(unitPrice) || 0));
+  const validTax = ['inc', 'ex8', 'ex10'].includes(taxMode) ? taxMode : 'inc';
+  const shelfNum = shelfDays === '' || shelfDays === null || shelfDays === undefined || isNaN(Number(shelfDays))
+    ? null
+    : Math.max(0, Math.round(Number(shelfDays)));
+
+  db.prepare(`
+    INSERT INTO barcode_master (jan_code, name, unit_price, tax_mode, category, storage, shelf_days, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(jan_code) DO UPDATE SET
+      name = excluded.name,
+      unit_price = excluded.unit_price,
+      tax_mode = excluded.tax_mode,
+      category = excluded.category,
+      storage = excluded.storage,
+      shelf_days = excluded.shelf_days,
+      updated_at = CURRENT_TIMESTAMP
+  `).run(code, cleanName, priceNum, validTax, String(category || 'その他'), String(storage || '冷蔵'), shelfNum);
+
+  writeAuditLog(req, 'BARCODE_UPSERT', `JAN:${code} ${cleanName} ¥${priceNum}`);
+  broadcastUpdate('barcodes');
+  res.status(201).json({ ok: true, janCode: code });
+});
+
 app.delete('/api/barcodes/:code', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM barcode_master WHERE jan_code = ?').run(req.params.code);
+  writeAuditLog(req, 'BARCODE_DELETE', `JAN:${req.params.code}`);
   broadcastUpdate('barcodes');
   res.json({ ok: true });
 });
@@ -1461,7 +1446,6 @@ function getAllReceipts(userId = 'default') {
   const receiptRows = db.prepare('SELECT * FROM receipts WHERE user_id = ? ORDER BY date DESC, created_at DESC').all(userId);
   if (receiptRows.length === 0) return [];
 
-  // 対象ユーザーの明細のみ取得（B-3）
   const itemRows = db.prepare(`
     SELECT i.* FROM items i
     INNER JOIN receipts r ON i.receipt_id = r.id
@@ -1861,25 +1845,14 @@ app.delete('/api/receipts', requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
-// --- 買い物リスト API & Discord通知（ユーザー別） ---
-async function notifyDiscordMessage(content) {
-  const s = getAppSettings();
-  const webhookUrl = (s.discordWebhook || '').trim();
-  if (!webhookUrl) return;
-  await fetch(webhookUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content })
-  }).catch(() => {});
-}
-
+// --- 買い物リスト API（ユーザー別） ---
 app.get('/api/shopping', requireAuth, (req, res) => {
   const userId = resolveUserId(req);
   const rows = db.prepare('SELECT * FROM shopping_list WHERE user_id = ? ORDER BY checked ASC, created_at DESC').all(userId);
   res.json(rows.map((r) => ({ ...r, checked: Boolean(r.checked) })));
 });
 
-app.post('/api/shopping', requireAuth, async (req, res) => {
+app.post('/api/shopping', requireAuth, (req, res) => {
   const userId = resolveUserId(req);
   const { janCode = '', name, note = '', category = 'その他', storage = '冷蔵', qty = 1 } = req.body || {};
   if (!name || !name.trim()) return res.status(400).json({ error: '商品名を入力してください' });
@@ -1892,9 +1865,6 @@ app.post('/api/shopping', requireAuth, async (req, res) => {
     .run(id, userId, String(janCode).trim(), cleanName, cleanNote, category, storage, numQty);
   broadcastUpdate('shopping', userId);
 
-  if (getAppSettings().notifyShopping) {
-    notifyDiscordMessage(`🛒 **買い物リストに追加** [${userId}]: ${cleanName} ×${numQty}${cleanNote ? `（メモ: ${cleanNote}）` : ''}`);
-  }
   res.status(201).json({ id });
 });
 
@@ -1918,12 +1888,7 @@ app.delete('/api/shopping/:id', requireAuth, (req, res) => {
 app.delete('/api/shopping', requireAuth, (req, res) => {
   const userId = resolveUserId(req);
   if (req.query.onlyChecked === '1') {
-    const checkedItems = db.prepare('SELECT name, qty FROM shopping_list WHERE checked = 1 AND user_id = ?').all(userId);
     db.prepare('DELETE FROM shopping_list WHERE checked = 1 AND user_id = ?').run(userId);
-    if (getAppSettings().notifyShopping && checkedItems.length > 0) {
-      const listStr = checkedItems.map((i) => `${i.name}×${i.qty}`).join('、');
-      notifyDiscordMessage(`✅ **買い物完了・リスト消化** [${userId}]: ${listStr}`);
-    }
   } else {
     db.prepare('DELETE FROM shopping_list WHERE user_id = ?').run(userId);
   }
@@ -1931,7 +1896,7 @@ app.delete('/api/shopping', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-// --- バックアップ（A-2により全体の自動賞味期限通知は廃止） ---
+// --- バックアップ ---
 async function runBackup() {
   const now = new Date();
   const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;

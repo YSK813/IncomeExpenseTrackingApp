@@ -1,4 +1,4 @@
-const CACHE_NAME = 'receipt-app-v5';
+const CACHE_NAME = 'receipt-app-v6';
 const ASSETS = ['/', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -40,39 +40,5 @@ self.addEventListener('fetch', (event) => {
         return res;
       })
       .catch(() => caches.match(event.request))
-  );
-});
-
-// Web Push 通知受信
-self.addEventListener('push', (event) => {
-  let data = { title: 'レシート＆賞味期限メモ', body: '新しい通知があります', url: '/' };
-  if (event.data) {
-    try {
-      data = { ...data, ...event.data.json() };
-    } catch {
-      data.body = event.data.text();
-    }
-  }
-  event.waitUntil(
-    self.registration.showNotification(data.title, {
-      body: data.body,
-      icon: '/icon.svg',
-      badge: '/icon.svg',
-      data: { url: data.url || '/' }
-    })
-  );
-});
-
-// 通知タップ時にアプリを開く
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-  const targetUrl = event.notification.data?.url || '/';
-  event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
-      for (const client of windowClients) {
-        if ('focus' in client) return client.focus();
-      }
-      if (clients.openWindow) return clients.openWindow(targetUrl);
-    })
   );
 });

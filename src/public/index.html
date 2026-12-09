@@ -452,7 +452,7 @@
     .line-row:last-child { border-bottom: none; }
     .checked-text { text-decoration: line-through; color: var(--muted); }
 
-    /* 買い物リスト グループ見出し（B-7） */
+    /* 買い物リスト グループ見出し */
     .shop-group-header {
       font-size: 0.78rem;
       font-weight: 800;
@@ -479,6 +479,79 @@
       color: var(--text);
       padding: 1px 5px;
       font-size: 0.82rem;
+    }
+
+    /* ホーム：ログイン中アカウント強調バナー */
+    .account-hero-card {
+      background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+      border: 2px solid #93c5fd;
+      border-radius: var(--radius);
+      padding: 14px 18px;
+      margin-bottom: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .account-hero-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .account-avatar-lg {
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 2px solid var(--primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 2rem;
+      box-shadow: 0 2px 6px rgba(37, 99, 235, 0.16);
+      flex-shrink: 0;
+    }
+    .account-hero-label {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: #1d4ed8;
+      letter-spacing: 0.03em;
+    }
+    .account-hero-name {
+      font-size: 1.42rem;
+      font-weight: 900;
+      color: #0f172a;
+      line-height: 1.25;
+    }
+
+    /* アイコン選択グリッド */
+    .avatar-picker-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+      gap: 8px;
+      margin-top: 6px;
+    }
+    .avatar-option-btn {
+      height: 50px;
+      border-radius: 10px;
+      border: 2px solid var(--border);
+      background: #ffffff;
+      font-size: 1.65rem;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: 0.14s;
+    }
+    .avatar-option-btn:hover {
+      border-color: var(--primary);
+      transform: translateY(-1px);
+    }
+    .avatar-option-btn.selected {
+      border-color: var(--primary);
+      background: #dbeafe;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.22);
     }
 
     /* 月間カレンダー */
@@ -720,6 +793,12 @@
     body.dark-mode #draft-banner span { color: #fde047 !important; }
     body.dark-mode #ocr-raw-text,
     body.dark-mode #ai-diagnose-result-box { background: #0f172a !important; color: var(--text) !important; }
+    body.dark-mode .account-hero-card { background: linear-gradient(135deg, #1e293b 0%, #172554 100%); border-color: #3b82f6; }
+    body.dark-mode .account-avatar-lg { background: #0f172a; border-color: #60a5fa; }
+    body.dark-mode .account-hero-label { color: #93c5fd; }
+    body.dark-mode .account-hero-name { color: #f8fafc; }
+    body.dark-mode .avatar-option-btn { background: #0f172a; border-color: var(--border); }
+    body.dark-mode .avatar-option-btn.selected { background: rgba(59, 130, 246, 0.28); border-color: #60a5fa; }
   </style>
 </head>
 <body class="mode-mobile">
@@ -732,7 +811,6 @@
       <button type="button" class="btn btn-header btn-sm" id="header-user-btn" title="別ユーザーへ切替（パスワード認証）" onclick="openUserSwitchModal()">👤 切替</button>
       <button type="button" class="btn btn-header btn-sm" id="theme-mode-btn" onclick="cycleThemeMode()">🌗 自動</button>
       <button type="button" class="btn btn-header btn-sm" id="ui-mode-btn" onclick="cycleUiMode()">表示: 自動</button>
-      <button type="button" class="btn btn-header btn-sm" onclick="addSampleData()">＋サンプル</button>
       <button type="button" class="btn btn-header btn-sm" onclick="openAdminModal()">管理</button>
       <button type="button" class="btn btn-header btn-sm" id="header-logout-btn" style="display:none;" onclick="logoutApp()">ログアウト</button>
     </div>
@@ -750,7 +828,6 @@
       <button type="button" data-tab="usersettings" onclick="switchTab('usersettings')"><span class="nav-ico">⚙️</span><span>ユーザー設定</span></button>
 
       <div class="sidebar-quick">
-        <button type="button" onclick="addSampleData()" style="font-size:0.82rem; color:var(--text);">＋ サンプルデータ追加</button>
         <button type="button" id="sidebar-logout-btn" onclick="logoutApp()" style="display:none; font-size:0.82rem; color:var(--danger);">ログアウト</button>
       </div>
     </nav>
@@ -758,9 +835,22 @@
     <main>
       <!-- 0. ホーム（今日のまとめ） -->
       <section id="tab-home" class="tab-panel active">
+        <div class="account-hero-card" id="home-account-banner">
+          <div class="account-hero-left">
+            <div class="account-avatar-lg" id="home-account-avatar">👤</div>
+            <div>
+              <div class="account-hero-label">現在ログイン中のアカウント</div>
+              <div class="account-hero-name" id="home-account-name">読み込み中...</div>
+            </div>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline btn-sm" onclick="openUserSwitchModal()">🔄 アカウント切替</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="switchTab('usersettings')">⚙️ アイコン・設定</button>
+          </div>
+        </div>
+
         <div id="home-sale-banner" class="sale-banner" style="display:none;"></div>
 
-        <!-- ワンタップ定型支出（クイック登録） -->
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
             <h2 style="margin:0;">⚡ ワンタップ定型支出（コンビニ・自販機など）</h2>
@@ -769,10 +859,8 @@
           <div id="home-quick-presets" class="quick-preset-grid"></div>
         </div>
 
-        <!-- 今日のサマリー -->
         <div class="summary-grid" id="home-summary-grid"></div>
 
-        <!-- AIメニュー候補（今日の献立提案＆買い足し食材追加） -->
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
             <h2 style="margin:0;">🍳 AIメニュー候補（冷蔵庫の食材から献立提案）</h2>
@@ -785,7 +873,6 @@
         </div>
 
         <div class="grid-2">
-          <!-- 左：期限切れ・期限間近の食材（部分消費対応） -->
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
               <h2 style="margin:0;">⏳ 期限間近・超過の食材</h2>
@@ -794,7 +881,6 @@
             <div id="home-expiry-list"></div>
           </div>
 
-          <!-- 右：買い物リスト（未購入） -->
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
               <h2 style="margin:0;">🛒 買い物リスト（未購入）</h2>
@@ -804,10 +890,8 @@
           </div>
         </div>
 
-        <!-- 今日の記録 -->
         <div class="card" id="home-today-records"></div>
 
-        <!-- ホーム：在庫切れ・残りわずかの常備品 ＆ 貯金目標進捗 -->
         <div class="grid-2">
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
@@ -834,7 +918,6 @@
           <button type="button" id="btn-mode-income" class="income" onclick="switchEntryMode('income')">💰 収入（給与・臨時収入）</button>
         </div>
 
-        <!-- 1A. 支出入力フォーム -->
         <div id="expense-entry-wrap">
           <div class="card" style="padding:12px 16px;">
             <div style="font-size:0.8rem; font-weight:700; color:var(--muted); margin-bottom:6px;">⚡ ワンタップ定型支出（即保存）</div>
@@ -996,7 +1079,6 @@
           </div>
         </div>
 
-        <!-- 1B. 収入入力フォーム -->
         <div id="income-entry-wrap" style="display:none; max-width:620px;">
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
@@ -1107,7 +1189,6 @@
           <button type="button" id="btn-sub-stock" class="income" onclick="switchExpirySubMode('stock')">📦 常備品・日用品ストック</button>
         </div>
 
-        <!-- 4A. 賞味期限サブパネル -->
         <div id="subpanel-expiry">
           <div class="card">
             <div class="grid-2" style="margin-bottom:10px;">
@@ -1152,7 +1233,6 @@
           </div>
         </div>
 
-        <!-- 4B. 日用品・常備品ストック在庫サブパネル -->
         <div id="subpanel-stock" style="display:none;">
           <div class="card">
             <h2>日用品・常備品をストック登録</h2>
@@ -1187,7 +1267,6 @@
 
       <!-- 5. 買い物リスト（定例セット一括追加対応） -->
       <section id="tab-shopping" class="tab-panel">
-        <!-- 定例買い物テンプレート（よく買うセット） -->
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
             <h2 style="margin:0;">📦 定例買い物セット（ワンタップ一括追加）</h2>
@@ -1249,7 +1328,6 @@
         </div>
         <div class="summary-grid" id="stats-summary"></div>
 
-        <!-- AI家計診断＆節約アドバイス -->
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
             <h2 style="margin:0;">🤖 AI家計診断＆節約アドバイス</h2>
@@ -1260,7 +1338,6 @@
 
         <div class="card" id="stats-card-bills"></div>
 
-        <!-- 貯金目標（ウィッシュリスト・積立ゴール）トラッカー -->
         <div class="card">
           <h2 style="margin-bottom:10px;">🎯 貯金目標（ウィッシュリスト・積立ゴール）</h2>
           <div class="grid-4" style="margin-bottom:10px;">
@@ -1304,26 +1381,58 @@
           <div class="card" id="stats-wasted-list"></div>
         </div>
       </section>
-
-      <!-- 7. ユーザー個別設定タブ -->
+<!-- 7. ユーザー個別設定タブ -->
       <section id="tab-usersettings" class="tab-panel">
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
             <div>
               <h2 style="margin:0;">⚙️ ユーザー個別設定（<span id="uset-current-user-name">ログイン中ユーザー</span>）</h2>
               <p style="font-size:0.78rem; color:var(--muted); margin:2px 0 0;">
-                ログイン中アカウント専用の定型支出ボタン・毎月の固定費/定期収入自動計上・特売日・定例セット・カード引落・予算を設定できます。
+                ログイン中アカウント専用のアイコン・パスワード・定型支出ボタン・毎月の固定費/定期収入自動計上・特売日・定例セット・カード引落・予算を設定できます。
               </p>
             </div>
             <button type="button" class="btn btn-primary" onclick="saveCurrentUserSettings()">このユーザーの設定を保存</button>
           </div>
 
           <div class="admin-tabs">
-            <button type="button" class="active" data-utab="shortcuts" onclick="switchUserSettingsSubTab('shortcuts')">⚡ 定型支出・固定費・定期収入・特売・セット</button>
+            <button type="button" class="active" data-utab="profile" onclick="switchUserSettingsSubTab('profile')">👤 アイコン・パスワード</button>
+            <button type="button" data-utab="shortcuts" onclick="switchUserSettingsSubTab('shortcuts')">⚡ 定型支出・固定費・定期収入・特売・セット</button>
             <button type="button" data-utab="cards" onclick="switchUserSettingsSubTab('cards')">💳 カード引落・予算</button>
           </div>
 
-          <div id="upane-shortcuts" class="user-set-pane">
+          <div id="upane-profile" class="user-set-pane">
+            <div class="sub-panel">
+              <div class="sub-panel-title"><span>🎨 アカウントアイコン選択（用意されたアイコンから選択）</span></div>
+              <div style="display:flex; align-items:center; gap:12px; margin-bottom:10px;">
+                <div class="account-avatar-lg" id="uset-avatar-preview" style="width:48px; height:48px; font-size:1.7rem;">👤</div>
+                <div style="font-size:0.82rem; color:var(--muted);">
+                  アイコンを選んで右上の「このユーザーの設定を保存」を押すと、ホーム画面やヘッダーに反映されます。
+                </div>
+              </div>
+              <div id="uset-avatar-grid" class="avatar-picker-grid"></div>
+            </div>
+
+            <div class="sub-panel" style="margin-bottom:0;">
+              <div class="sub-panel-title"><span>🔑 個人ログインパスワードの変更</span></div>
+              <div class="grid-3" style="margin-bottom:8px;">
+                <div>
+                  <label for="upw-current">現在のパスワード</label>
+                  <input type="password" id="upw-current" placeholder="現在のパスワード" autocomplete="current-password" />
+                </div>
+                <div>
+                  <label for="upw-new">新しいパスワード（4文字以上）</label>
+                  <input type="password" id="upw-new" placeholder="新しいパスワード" autocomplete="new-password" />
+                </div>
+                <div>
+                  <label for="upw-confirm">新しいパスワード（確認）</label>
+                  <input type="password" id="upw-confirm" placeholder="もう一度入力" autocomplete="new-password" />
+                </div>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" onclick="changeMyPassword()">パスワードを変更する</button>
+            </div>
+          </div>
+
+          <div id="upane-shortcuts" class="user-set-pane" style="display:none;">
             <div class="sub-panel">
               <div class="sub-panel-title"><span>⚡ ワンタップ定型支出ボタン（ホーム・入力画面に即反映）</span></div>
               <div class="grid-3" style="margin-bottom:6px;">
@@ -1500,11 +1609,9 @@
         <button type="button" class="btn btn-outline btn-sm" onclick="closeAdminModal()">閉じる</button>
       </div>
 
-      <!-- 誰でも操作可能なエリア -->
       <div class="sub-panel" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
         <span style="font-size:0.82rem; font-weight:700;">クイック操作（認証不要）</span>
         <div style="display:flex; gap:8px;">
-          <button type="button" class="btn btn-outline btn-sm" onclick="addSampleData()">サンプル追加</button>
           <button type="button" class="btn btn-danger btn-sm" onclick="logoutApp()">ログアウト</button>
         </div>
       </div>
@@ -1528,7 +1635,7 @@
           <button type="button" class="active" data-atab="general" onclick="switchAdminTab('general')">基本・ユーザー・マスタ</button>
           <button type="button" data-atab="recurring" onclick="switchAdminTab('recurring')">JANマスタ</button>
           <button type="button" data-atab="merge" onclick="switchAdminTab('merge')">表記ゆれ統合</button>
-          <button type="button" data-atab="ocr" onclick="switchAdminTab('ocr')">OCR・通知</button>
+          <button type="button" data-atab="ocr" onclick="switchAdminTab('ocr')">OCR設定</button>
           <button type="button" data-atab="system" onclick="switchAdminTab('system')">システム・容量</button>
           <button type="button" data-atab="audit" onclick="switchAdminTab('audit')">監査ログ</button>
           <button type="button" data-atab="data" onclick="switchAdminTab('data')">認証・データ</button>
@@ -1625,6 +1732,26 @@
 
         <!-- タブ2: JANコードマスタ -->
         <div id="apane-recurring" class="admin-pane">
+          <div class="sub-panel">
+            <div class="sub-panel-title"><span>JANコードを新規追加 / 更新</span></div>
+            <div class="grid-3" style="margin-bottom:6px;">
+              <input type="text" id="adm-jan-code" inputmode="numeric" placeholder="JANコード（例: 4902705001234）" />
+              <input type="text" id="adm-jan-name" placeholder="商品名（例: 牛乳 1L）" />
+              <input type="number" id="adm-jan-price" min="0" placeholder="単価（円）" />
+            </div>
+            <div class="grid-4" style="margin-bottom:8px;">
+              <select id="adm-jan-cat"></select>
+              <select id="adm-jan-stor"></select>
+              <select id="adm-jan-tax">
+                <option value="inc">税込（8%対象）</option>
+                <option value="ex8">税抜 8%</option>
+                <option value="ex10">税抜 10%</option>
+              </select>
+              <input type="number" id="adm-jan-days" min="0" placeholder="賞味目安(日・任意)" />
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" style="width:100%;" onclick="addAdminBarcode()">JANマスタに追加・更新</button>
+          </div>
+
           <div class="sub-panel" style="margin-bottom:0;">
             <div class="sub-panel-title"><span>学習済みJANバーコードマスタ一覧</span></div>
             <div id="adm-barcode-list" style="max-height:260px; overflow-y:auto; font-size:0.82rem;"></div>
@@ -1664,18 +1791,8 @@
           </div>
         </div>
 
-        <!-- タブ4: OCR・通知（Web Push + Discord） -->
+        <!-- タブ4: OCR設定 -->
         <div id="apane-ocr" class="admin-pane">
-          <div class="sub-panel">
-            <div class="sub-panel-title"><span>ブラウザ標準 Web Push 通知（この端末で受信）</span></div>
-            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-              <button type="button" class="btn btn-primary btn-sm" id="push-enable-btn" onclick="enableWebPush()">この端末のPush通知を有効にする</button>
-              <button type="button" class="btn btn-outline btn-sm" onclick="disableWebPush()">この端末のPush通知を解除</button>
-              <button type="button" class="btn btn-outline btn-sm" onclick="sendTestWebPush()">テストPush送信</button>
-              <span id="push-status-text" style="font-size:0.8rem; color:var(--muted);"></span>
-            </div>
-          </div>
-
           <div style="margin-bottom:10px;">
             <label>既定のOCRエンジン</label>
             <select id="adm-ocr-engine">
@@ -1698,18 +1815,7 @@
             </label>
           </div>
 
-          <div style="border-top:1px solid var(--border); padding-top:12px; margin-bottom:10px;">
-            <label>Discord Webhook URL（任意）</label>
-            <input type="text" id="adm-webhook" placeholder="https://discord.com/api/webhooks/..." />
-          </div>
-          <div style="margin-bottom:12px;">
-            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--text);">
-              <input type="checkbox" id="adm-notify-shopping" style="width:auto;" />
-              買い物リストへの追加・購入完了時にもDiscordへ通知する
-            </label>
-          </div>
-
-          <button type="button" class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">OCR・通知設定を保存</button>
+          <button type="button" class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">OCR設定を保存</button>
         </div>
 
         <!-- タブ5: システム・容量・バックアップ -->
@@ -1802,7 +1908,6 @@
       <p style="font-size:0.82rem; color:var(--muted); margin-top:0;">
         別のユーザーに切り替えるには、切替先アカウント名とパスワードを入力してください。
       </p>
-      <div id="switch-user-candidates" class="tag-list" style="margin-bottom:8px;"></div>
       <div style="margin-bottom:10px;">
         <label for="switch-user-input">切替先アカウント名</label>
         <input type="text" id="switch-user-input" placeholder="切替先アカウント名を入力" autocomplete="username" onkeydown="if(event.key==='Enter') submitUserSwitch()" />
@@ -1831,7 +1936,6 @@
       <p id="login-modal-desc" style="font-size:0.82rem; color:var(--muted); margin-top:0; text-align:center;">
         アカウント名とパスワードを入力してください。
       </p>
-      <div id="login-user-candidates" class="tag-list" style="margin-bottom:8px;"></div>
 
       <div style="margin-bottom:10px;">
         <label id="login-user-label" for="login-user-input">アカウント名</label>
@@ -1888,12 +1992,17 @@
   <script>
     const DRAFT_KEY = 'rm_receipt_draft_v2';
     const ACTIVE_USER_KEY = 'rm_active_user_id';
+    const AVATAR_PRESETS = [
+      '👤', '🐱', '🐶', '🐻', '🐰', '🦊', '🐼', '🐧',
+      '🦁', '🐸', '🦉', '🌸', '⭐', '🍎', '🍙', '☕'
+    ];
     let activeUserId = localStorage.getItem(ACTIVE_USER_KEY) || 'default';
     let currentUserName = '';
     let activeTabName = 'home';
     let isAdminLoginMode = false;
 
     let appSettings = {
+      avatarIcon: '👤',
       users: [{ id: 'default', name: 'メインユーザー' }],
       payers: ['自分'],
       defaultPayer: '自分',
@@ -1979,12 +2088,18 @@
 
     function renderHeaderUserSelector() {
       const btn = document.getElementById('header-user-btn');
-      if (!btn) return;
       const users = appSettings.users || [{ id: 'default', name: 'メインユーザー' }];
       const matched = users.find((u) => u.id === activeUserId);
       const displayName = currentUserName || (matched ? matched.name : (appSettings.currentUserName || users[0]?.name || 'ユーザー'));
-      btn.textContent = `👤 ${displayName}`;
-      btn.title = `現在: ${displayName}（クリックで別ユーザーへ切替・要PW）`;
+      const icon = appSettings.avatarIcon || '👤';
+      if (btn) {
+        btn.textContent = `${icon} ${displayName}`;
+        btn.title = `現在: ${displayName}（クリックで別ユーザーへ切替・要PW）`;
+      }
+      const homeAvatar = document.getElementById('home-account-avatar');
+      const homeName = document.getElementById('home-account-name');
+      if (homeAvatar) homeAvatar.textContent = icon;
+      if (homeName) homeName.textContent = `${displayName} さん`;
     }
 
     function togglePasswordVisibility(inputId, btnEl) {
@@ -1995,20 +2110,6 @@
       if (btnEl) btnEl.textContent = isPw ? '🙈' : '👁';
     }
 
-    function renderAccountCandidates(containerId, inputId) {
-      const box = document.getElementById(containerId);
-      if (!box) return;
-      const users = (appSettings.users || []).filter((u) => u && u.name);
-      if (users.length === 0) {
-        box.innerHTML = '';
-        return;
-      }
-      box.innerHTML = users.map((u) => `
-        <button type="button" class="tag-chip" style="cursor:pointer;" onclick="document.getElementById('${inputId}').value='${esc(u.name)}'; document.getElementById('${inputId}').focus();">
-          <span>👤 ${esc(u.name)}</span>
-        </button>`).join('');
-    }
-
     function openUserSwitchModal() {
       const userInput = document.getElementById('switch-user-input');
       const pwInput = document.getElementById('switch-user-pw-input');
@@ -2016,7 +2117,6 @@
       errEl.textContent = '';
       userInput.value = '';
       pwInput.value = '';
-      renderAccountCandidates('switch-user-candidates', 'switch-user-input');
 
       document.getElementById('user-switch-modal').classList.add('open');
       setTimeout(() => userInput.focus(), 50);
@@ -2305,7 +2405,6 @@
       if (authRequired && !status.authenticated) {
         isAdminLoginMode = false;
         updateLoginModalUI();
-        renderAccountCandidates('login-user-candidates', 'login-user-input');
         document.getElementById('login-modal').classList.add('open');
         setTimeout(() => document.getElementById('login-user-input').focus(), 50);
         return;
@@ -2462,7 +2561,6 @@
       renderAll();
     }
 
-    // 商品統計キャッシュを一括構築（B-2）
     function rebuildProductStatsCache() {
       const map = new Map();
       [...receipts].reverse().forEach((r) => {
@@ -2678,6 +2776,7 @@
     }
 
     function renderHome() {
+      renderHeaderUserSelector();
       renderQuickPresets();
       renderStocks();
       renderGoals();
@@ -2928,7 +3027,6 @@
       await apiFetch(`/api/incomes/${id}`, { method: 'DELETE' });
       showToast('収入を削除しました');
     }
-
     let barcodeTarget = 'entry';
     let barcodeStream = null;
     let barcodeScanTimer = null;
@@ -4995,7 +5093,6 @@
             </div>`).join(''));
     }
 
-    // アクティブタブのみ描画して高速化（B-1 & A-7）
     function renderAll() {
       if (activeTabName === 'home') renderHome();
       else if (activeTabName === 'history') renderHistory();
@@ -5004,63 +5101,6 @@
       else if (activeTabName === 'shopping') renderShopping();
       else if (activeTabName === 'stats') renderStats();
       else if (activeTabName === 'usersettings') renderUserSettingsPanel();
-    }
-
-    function urlBase64ToUint8Array(base64String) {
-      const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-      const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-      const rawData = atob(base64);
-      return Uint8Array.from([...rawData].map((char) => char.charCodeAt(0)));
-    }
-
-    async function enableWebPush() {
-      if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-        return showToast('このブラウザはWeb Push通知に対応していません');
-      }
-      const perm = await Notification.requestPermission();
-      if (perm !== 'granted') return showToast('通知の許可が拒否されました');
-
-      const reg = await navigator.serviceWorker.ready;
-      const keyRes = await apiFetch('/api/push/vapid-public-key');
-      const { publicKey } = await keyRes.json();
-
-      const sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(publicKey)
-      });
-
-      await apiFetch('/api/push/subscribe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(sub)
-      });
-      document.getElementById('push-status-text').textContent = 'この端末でPush通知が有効になりました';
-      showToast('Web Push通知を有効にしました');
-    }
-
-    async function disableWebPush() {
-      if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-        return showToast('このブラウザはWeb Push通知に対応していません');
-      }
-      const reg = await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.getSubscription();
-      if (sub) {
-        await apiFetch('/api/push/unsubscribe', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ endpoint: sub.endpoint })
-        });
-        await sub.unsubscribe();
-      }
-      document.getElementById('push-status-text').textContent = 'この端末のPush通知を解除しました';
-      showToast('Web Push通知を解除しました');
-    }
-
-    async function sendTestWebPush() {
-      const res = await apiFetch('/api/push/test', { method: 'POST' });
-      const json = await res.json();
-      if (!res.ok) return showToast(json.error || 'テストPush送信に失敗しました');
-      showToast(`テストPushを送信しました（配信端末: ${json.sent}台）`);
     }
 
     async function openAdminModal() {
@@ -5127,8 +5167,8 @@
     }
 
     function switchAdminTab(name) {
-      document.querySelectorAll('.admin-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.atab === name));
-      document.querySelectorAll('.admin-pane').forEach((p) => p.classList.toggle('active', p.id === `apane-${name}`));
+      document.querySelectorAll('#admin-modal .admin-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.atab === name));
+      document.querySelectorAll('#admin-modal .admin-pane').forEach((p) => p.classList.toggle('active', p.id === `apane-${name}`));
       if (name === 'audit') loadAuditLogs();
     }
 
@@ -5147,6 +5187,16 @@
       document.getElementById('uset-current-user-name').textContent = displayName;
       document.getElementById('uset-monthly-budget').value = userSettingsDraft.monthlyBudget ?? 50000;
       document.getElementById('uset-warn-days').value = userSettingsDraft.expiryWarnDays ?? 3;
+
+      const selectedIcon = userSettingsDraft.avatarIcon || '👤';
+      const previewEl = document.getElementById('uset-avatar-preview');
+      if (previewEl) previewEl.textContent = selectedIcon;
+      const gridEl = document.getElementById('uset-avatar-grid');
+      if (gridEl) {
+        gridEl.innerHTML = AVATAR_PRESETS.map((ico) => `
+          <button type="button" class="avatar-option-btn ${ico === selectedIcon ? 'selected' : ''}" onclick="selectUserAvatar('${esc(ico)}')" title="${esc(ico)}">${esc(ico)}</button>
+        `).join('');
+      }
 
       const presets = userSettingsDraft.quickPresets || [];
       document.getElementById('uqp-cat').innerHTML = (userSettingsDraft.categories || []).map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
@@ -5215,7 +5265,6 @@
               <button type="button" class="btn btn-danger btn-sm" onclick="userSettingsDraft.shoppingTemplates.splice(${idx},1); renderUserSettingsPanel();">削除</button>
             </div>`).join('');
 
-      // ユーザー別カード引落設定
       const cardWrap = document.getElementById('uset-card-schedules');
       if (cardWrap) {
         const methods = userSettingsDraft.paymentMethods || [];
@@ -5253,7 +5302,6 @@
         }).join('');
       }
 
-      // ユーザー別カテゴリ予算
       const catBWrap = document.getElementById('uset-cat-budgets');
       if (catBWrap) {
         const cats = userSettingsDraft.categories || [];
@@ -5265,6 +5313,38 @@
           </div>
         `).join('');
       }
+    }
+
+    function selectUserAvatar(ico) {
+      if (!userSettingsDraft) userSettingsDraft = JSON.parse(JSON.stringify(appSettings));
+      userSettingsDraft.avatarIcon = ico;
+      renderUserSettingsPanel();
+    }
+
+    async function changeMyPassword() {
+      const curEl = document.getElementById('upw-current');
+      const newEl = document.getElementById('upw-new');
+      const confEl = document.getElementById('upw-confirm');
+      const currentPassword = curEl.value;
+      const newPassword = newEl.value.trim();
+      const confirmPassword = confEl.value.trim();
+
+      if (!currentPassword) return showToast('現在のパスワードを入力してください');
+      if (newPassword.length < 4) return showToast('新しいパスワードは4文字以上で入力してください');
+      if (newPassword !== confirmPassword) return showToast('新しいパスワード（確認）が一致しません');
+
+      const res = await apiFetch('/api/user/password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword, newPassword })
+      });
+      const json = await res.json();
+      if (!res.ok) return showToast(json.error || 'パスワード変更に失敗しました');
+
+      curEl.value = '';
+      newEl.value = '';
+      confEl.value = '';
+      showToast('個人パスワードを変更しました');
     }
 
     function addUserQuickPreset() {
@@ -5441,6 +5521,7 @@
       });
 
       const payload = {
+        avatarIcon: userSettingsDraft.avatarIcon || '👤',
         monthlyBudget: Math.max(0, Number(document.getElementById('uset-monthly-budget').value) || 0),
         expiryWarnDays: Number(document.getElementById('uset-warn-days').value) || 3,
         categoryBudgets: nextCatBudgets,
@@ -5669,11 +5750,20 @@
       renderSortableTagList('adm-inccat-tags', 'incomeCategories');
       renderSortableTagList('adm-pay-tags', 'paymentMethods');
 
+      const janCatSel = document.getElementById('adm-jan-cat');
+      if (janCatSel) {
+        janCatSel.innerHTML = (adminDraft.categories || ['その他']).map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+      }
+      const janStorSel = document.getElementById('adm-jan-stor');
+      if (janStorSel) {
+        janStorSel.innerHTML = (adminDraft.storages || ['冷蔵', '冷凍', '常温']).map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
+      }
+
       document.getElementById('adm-barcode-list').innerHTML = barcodeMasterList.length === 0
         ? '<p style="color:var(--muted); margin:4px 0;">学習済みJANコードはまだありません</p>'
         : barcodeMasterList.map((b) => `
             <div class="line-row" style="padding:4px 0;">
-              <span><code>${esc(b.jan_code)}</code> : <strong>${esc(b.name)}</strong> (${yen(b.unit_price)} / ${esc(b.category)})</span>
+              <span><code>${esc(b.jan_code)}</code> : <strong>${esc(b.name)}</strong> (${yen(b.unit_price)} / ${esc(b.category)} / ${esc(b.storage || '冷蔵')})</span>
               <button type="button" class="btn btn-outline btn-sm" onclick="deleteBarcode('${esc(b.jan_code)}')">削除</button>
             </div>`).join('');
 
@@ -5690,9 +5780,6 @@
       document.getElementById('adm-ocr-engine').value = adminDraft.ocrEngine || 'transformers';
       document.getElementById('adm-ocr-maxside').value = String(adminDraft.ocrMaxSide || 1260);
       document.getElementById('adm-ocr-autorun').checked = Boolean(adminDraft.ocrAutoRun);
-      document.getElementById('adm-webhook').value = adminDraft.discordWebhook || '';
-      document.getElementById('adm-notify-shopping').checked = Boolean(adminDraft.notifyShopping);
-      document.getElementById('push-status-text').textContent = `サーバー登録済みPush端末数: ${adminDraft.stats?.pushCount ?? 0}台`;
 
       const st = adminDraft.stats || {};
       document.getElementById('adm-sys-stats').innerHTML = `
@@ -5771,9 +5858,7 @@
         autoUpdateBarcodeOnSave: document.getElementById('adm-auto-barcode').checked,
         ocrEngine: document.getElementById('adm-ocr-engine').value,
         ocrMaxSide: Number(document.getElementById('adm-ocr-maxside').value) || 1260,
-        ocrAutoRun: document.getElementById('adm-ocr-autorun').checked,
-        discordWebhook: document.getElementById('adm-webhook').value.trim(),
-        notifyShopping: document.getElementById('adm-notify-shopping').checked
+        ocrAutoRun: document.getElementById('adm-ocr-autorun').checked
       };
 
       const res = await apiFetch('/api/admin/settings', {
@@ -5789,9 +5874,45 @@
       showToast('設定を保存しました');
     }
 
+    async function addAdminBarcode() {
+      const codeEl = document.getElementById('adm-jan-code');
+      const nameEl = document.getElementById('adm-jan-name');
+      const priceEl = document.getElementById('adm-jan-price');
+      const daysEl = document.getElementById('adm-jan-days');
+      const janCode = codeEl.value.trim();
+      const name = nameEl.value.trim();
+
+      if (!janCode || !name) return showToast('JANコードと商品名を入力してください');
+
+      const res = await apiFetch('/api/barcodes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          janCode,
+          name,
+          unitPrice: Math.max(0, Number(priceEl.value) || 0),
+          category: document.getElementById('adm-jan-cat').value,
+          storage: document.getElementById('adm-jan-stor').value,
+          taxMode: document.getElementById('adm-jan-tax').value,
+          shelfDays: daysEl.value.trim() === '' ? null : Number(daysEl.value)
+        })
+      });
+      const json = await res.json();
+      if (!res.ok) return showToast(json.error || 'JANマスタの登録に失敗しました');
+
+      codeEl.value = '';
+      nameEl.value = '';
+      priceEl.value = '';
+      daysEl.value = '';
+      await loadAdminDetails();
+      showToast(`JAN(${janCode}) を登録・更新しました`);
+    }
+
     async function deleteBarcode(code) {
+      if (!(await showConfirmDialog(`JAN(${code}) を削除しますか？`, 'JANマスタ削除', '削除する'))) return;
       await apiFetch(`/api/barcodes/${encodeURIComponent(code)}`, { method: 'DELETE' });
       await loadAdminDetails();
+      showToast('JANコードを削除しました');
     }
 
     async function mergeStores() {
@@ -5882,6 +6003,7 @@
       a.click();
       URL.revokeObjectURL(a.href);
     }
+
     function exportCSV() {
       const rows = [[
         '区分', '日付', '店舗・支払元', '購入者・受取人', '支払方法', 'JANコード', '項目・商品名', '単価', '数量', '残数量', '金額(小計)', '商品税率',
@@ -5905,12 +6027,14 @@
       const csv = '\uFEFF' + rows.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
       downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), `household_${activeUserId}_${todayStr()}.csv`);
     }
+
     function exportJSON() {
       downloadBlob(
         new Blob([JSON.stringify({ receipts, incomes, stocks: stockList, goals: goalsList }, null, 2)], { type: 'application/json' }),
         `household_backup_${activeUserId}_${todayStr()}.json`
       );
     }
+
     function previewJSONImport(event) {
       const file = event.target.files[0];
       const box = document.getElementById('import-preview-box');
@@ -5991,71 +6115,6 @@
       } else {
         showToast('バックアップ失敗');
       }
-    }
-
-    async function addSampleData() {
-      await Promise.all([
-        apiFetch('/api/receipts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            date: todayStr(),
-            store: 'サンプルスーパー',
-            payer: appSettings.defaultPayer || '自分',
-            paymentMethod: 'クレジットカード',
-            overallDiscount: 100,
-            overallDiscountReason: 'アプリ限定100円OFFクーポン',
-            taxType: '内税',
-            tax8Base: 516,
-            tax8Amount: 38,
-            tax10Base: 330,
-            tax10Amount: 30,
-            manualTotal: 846,
-            memo: '週末まとめ買い',
-            imagePath: '',
-            isDraft: false,
-            items: [
-              { janCode: '4902705001234', name: '卵 10個パック', unitPrice: 248, qty: 10, remainingQty: 7, taxMode: 'inc', discountVal: 0, discountType: 'yen', category: '乳製品・卵', storage: '冷蔵', expiryDate: addDays(todayStr(), 2), status: 'active' },
-              { janCode: '', name: '鶏むね肉 500g', unitPrice: 398, qty: 2, remainingQty: 2, taxMode: 'inc', discountVal: 0, discountType: 'yen', category: '生鮮・精肉・鮮魚', storage: '冷凍', expiryDate: addDays(todayStr(), 14), status: 'active' },
-              { janCode: '', name: 'キッチンペーパー', unitPrice: 330, qty: 1, remainingQty: 1, taxMode: 'inc', discountVal: 0, discountType: 'yen', category: '日用品', storage: '常温', expiryDate: '', status: 'active' }
-            ]
-          })
-        }),
-        apiFetch('/api/incomes', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            date: todayStr(),
-            title: 'サンプル給与・バイト代',
-            category: '給与・バイト',
-            amount: 45000,
-            receiver: appSettings.defaultPayer || '自分',
-            memo: 'サンプル収入データ'
-          })
-        }),
-        apiFetch('/api/stocks', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: 'トイレットペーパー',
-            category: '日用品',
-            storage: '常温',
-            level: 'low',
-            note: '2倍巻き12ロール'
-          })
-        }),
-        apiFetch('/api/goals', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            title: '旅行・イベント積立',
-            targetAmount: 100000,
-            savedAmount: 35000,
-            deadline: addDays(todayStr(), 120)
-          })
-        })
-      ]);
-      showToast('サンプルデータを追加しました');
     }
 
     async function resetAllData() {
