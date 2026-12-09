@@ -1,4 +1,4 @@
-const CACHE_NAME = 'receipt-app-v7';
+const CACHE_NAME = 'receipt-app-v8';
 const ASSETS = ['/', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -6,7 +6,7 @@ self.addEventListener('install', (event) => {
     caches.open(CACHE_NAME).then((cache) =>
       Promise.allSettled(
         ASSETS.map((url) =>
-          fetch(url).then((res) => {
+          fetch(url, { cache: 'no-store' }).then((res) => {
             if (res && res.ok) return cache.put(url, res);
           })
         )

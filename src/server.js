@@ -22,9 +22,20 @@ const ENV_ADMIN_USERNAME = (process.env.ADMIN_USERNAME || 'admin').trim();
 const ENV_ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || 'admin1234').trim();
 const BACKUP_CRON = process.env.BACKUP_CRON || '0 3 * * *';
 const BACKUP_MAX_FILES = Math.max(1, Math.min(200, Number(process.env.BACKUP_MAX_FILES) || 20));
+const BACKUP_ENCRYPT_KEY = (process.env.BACKUP_ENCRYPT_KEY || '').trim();
 const COOKIE_SECURE_MODE = (process.env.COOKIE_SECURE || 'auto').trim().toLowerCase();
+const SESSION_MAX_AGE_SEC = Math.max(300, Math.min(31536000, Number(process.env.SESSION_MAX_AGE_SEC) || 2592000));
+const MIN_PASSWORD_LENGTH = Math.max(4, Math.min(128, Number(process.env.MIN_PASSWORD_LENGTH) || 8));
+const OCR_TIMEOUT_MS = Math.max(5000, Math.min(600000, Number(process.env.OCR_TIMEOUT_MS) || 120000));
 
-// リバースプロキシ信頼設定（X-Forwarded-For偽装対策）
+const ALLOWED_IPS = new Set(
+  (process.env.ALLOWED_IPS || '')
+    .split(',')
+    .map((ip) => ip.trim().replace(/^::ffff:/, ''))
+    .filter(Boolean)
+);
+
+// リバースプロキシ信頼設定
 const rawTrustProxy = (process.env.TRUST_PROXY || 'false').trim();
 if (rawTrustProxy === 'true') app.set('trust proxy', true);
 else if (/^\d+$/.test(rawTrustProxy)) app.set('trust proxy', Number(rawTrustProxy));
@@ -33,6 +44,8 @@ else app.set('trust proxy', false);
 
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOCK_DURATION_MS = 5 * 60 * 1000;
+const MAX_SSE_CLIENTS = 100;
+const MAX_SSE_PER_IP = 8;
 
 const DATA_DIR = path.join(__dirname, 'data');
 const UPLOAD_DIR = path.join(__dirname, 'uploads');
@@ -41,7 +54,17 @@ const BACKUP_DIR = (process.env.BACKUP_DIR || '').trim()
   : path.join(__dirname, 'backups');
 const DB_PATH = path.join(DATA_DIR, 'receipts.db');
 
-[DATA_DIR, UPLOAD_DIR, BACKUP_DIR].forEach((dir) => fs.mkdirSync(dir, { recursive: true }));
+function hardenDirPermissions(dirPath) {
+  try { fs.chmodSync(dirPath, 0o700); } catch {}
+}
+function hardenFilePermissions(filePath) {
+  try { fs.chmodSync(filePath, 0o600); } catch {}
+}
+
+[DATA_DIR, UPLOAD_DIR, BACKUP_DIR].forEach((dir) => {
+  fs.mkdirSync(dir, { recursive: true });
+  hardenDirPermissions(dir);
+});
 
 // --- SQLite 初期化 ---
 const db = new Database(DB_PATH);
@@ -272,7 +295,6 @@ ensureColumns('user_profiles', [
   ['token_version', 'INTEGER DEFAULT 1']
 ]);
 
-// 旧カラム value_json から settings_json への片方向マイグレーション
 try {
   db.exec(`
     UPDATE user_settings
@@ -297,6 +319,22 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_recurring_user ON recurring_expenses(user_id);
   CREATE INDEX IF NOT EXISTS idx_recurring_inc_user ON recurring_incomes(user_id);
 `);
+
+function runDbIntegrityCheck() {
+  try {
+    const res = db.pragma('integrity_check');
+    const ok = Array.isArray(res) && res.length === 1 && String(res[0]?.integrity_check || '').toLowerCase() === 'ok';
+    if (!ok) {
+      console.error('[DB Integrity Warning]', res);
+      writeAuditLog(null, 'DB_INTEGRITY_WARN', JSON.stringify(res));
+    }
+    return ok;
+  } catch (err) {
+    console.error('[DB Integrity Error]', err.message);
+    return false;
+  }
+}
+runDbIntegrityCheck();
 
 // --- パスワードハッシュ化（scrypt + ランダムソルト + 定数時間照合） ---
 function isPasswordHashed(val) {
@@ -343,13 +381,16 @@ function safeEqualHex(a, b) {
   }
 }
 
-// --- 入力バリデーションヘルパー ---
+// --- 入力バリデーションヘルパー（暦妥当性・危険キー除外） ---
 function cleanStr(val, maxLen = 200) {
   return String(val ?? '').trim().slice(0, maxLen);
 }
 
 function isValidDateStr(val) {
-  return typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val);
+  if (typeof val !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(val)) return false;
+  const [y, m, d] = val.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }
 
 function clampInt(val, min = 0, max = 100000000, fallback = 0) {
@@ -363,7 +404,21 @@ function toNullableInt(val, min = -100000000, max = 100000000) {
   return clampInt(val, min, max, 0);
 }
 
-// --- 日時・IP・監査ログ（秘匿情報マスク付き）・DB永続ブルートフォース対策 ---
+function isSafeObjectKey(key) {
+  return typeof key === 'string' && key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
+}
+
+function withTimeout(promise, ms, label = '処理') {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label}がタイムアウトしました`)), ms);
+    promise.then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      (e) => { clearTimeout(timer); reject(e); }
+    );
+  });
+}
+
+// --- 日時・IP・監査ログ・DB永続ブルートフォース対策 ---
 function getNowJSTStr() {
   const d = new Date(Date.now() + 9 * 3600 * 1000);
   return d.toISOString().replace('T', ' ').slice(0, 19);
@@ -380,7 +435,7 @@ function getClientIp(req) {
 
 function sanitizeAuditDetail(detail) {
   return String(detail || '')
-    .replace(/(password|token|secret)\s*[:=]\s*\S+/gi, '$1=***')
+    .replace(/(password|token|secret|key)\s*[:=]\s*\S+/gi, '$1=***')
     .slice(0, 300);
 }
 
@@ -439,7 +494,7 @@ function clearLoginFailure(req, scope) {
   db.prepare('DELETE FROM login_attempts WHERE key = ?').run(key);
 }
 
-// --- API レート制限（DoS / 総当たり対策） ---
+// --- API レート制限 ---
 function createRateLimiter({ windowMs, max, scope, message }) {
   const hits = new Map();
   setInterval(() => {
@@ -487,7 +542,7 @@ const heavyAiLimiter = createRateLimiter({
   message: 'OCR/AI処理の実行回数が上限に達しました。1分ほど待ってから再試行してください。'
 });
 
-// --- アプリ設定管理（全体設定 ＆ ユーザー別個別設定） ---
+// --- アプリ設定管理 ---
 const DEFAULT_USER_PREFS = {
   avatarIcon: '👤',
   payers: ['自分'],
@@ -540,6 +595,7 @@ function getAppSettings() {
   const rows = db.prepare('SELECT key, value FROM settings').all();
   const stored = {};
   for (const r of rows) {
+    if (!isSafeObjectKey(r.key)) continue;
     try {
       stored[r.key] = JSON.parse(r.value);
     } catch {
@@ -553,7 +609,7 @@ function saveAppSettings(partial) {
   const upsert = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
   const tx = db.transaction((obj) => {
     for (const [k, v] of Object.entries(obj)) {
-      if (k in DEFAULT_SETTINGS && v !== undefined) {
+      if (isSafeObjectKey(k) && k in DEFAULT_SETTINGS && v !== undefined) {
         upsert.run(k, JSON.stringify(v));
       }
     }
@@ -561,7 +617,6 @@ function saveAppSettings(partial) {
   tx(partial);
 }
 
-// セッション署名鍵の初期化（環境変数優先、なければDBに自動生成・永続化）
 function getSessionSecret() {
   const envSecret = (process.env.SESSION_SECRET || '').trim();
   if (envSecret.length >= 16) return envSecret;
@@ -619,7 +674,12 @@ function upsertUserProfiles(users, bumpTokenVersionIds = new Set()) {
   tx(users);
 }
 
-// 起動時セキュリティマイグレーション（既存の平文パスワードを自動でscryptハッシュ化）
+function revokeAllUserSessions() {
+  const users = getUsersList();
+  const allIds = new Set(users.map((u) => u.id));
+  upsertUserProfiles(users, allIds);
+}
+
 function migratePlaintextPasswords() {
   const s = getAppSettings();
   let settingsChanged = false;
@@ -635,7 +695,7 @@ function migratePlaintextPasswords() {
   const migratedUsers = users.map((u) => {
     const hashed = hashPassword(u.passwordHash);
     if (hashed !== u.passwordHash) usersChanged = true;
-    return { id: u.id, name: u.name, password: hashed, passwordHash: hashed };
+    return { id: u.id, name: u.name, password: hashed, passwordHash: hashed, tokenVersion: u.tokenVersion };
   });
 
   if (usersChanged || db.prepare('SELECT COUNT(*) AS c FROM user_profiles').get().c === 0) {
@@ -676,6 +736,7 @@ function sanitizeUserPrefsPayload(body, basePrefs) {
   if (body.categoryBudgets && typeof body.categoryBudgets === 'object' && !Array.isArray(body.categoryBudgets)) {
     const cleanBudgets = {};
     for (const [cat, amt] of Object.entries(body.categoryBudgets).slice(0, 50)) {
+      if (!isSafeObjectKey(cat)) continue;
       const num = clampInt(amt, 0, 100000000, 0);
       if (num > 0) cleanBudgets[cleanStr(cat, 30)] = num;
     }
@@ -692,7 +753,7 @@ function sanitizeUserPrefsPayload(body, basePrefs) {
   if (body.paymentSchedules && typeof body.paymentSchedules === 'object' && !Array.isArray(body.paymentSchedules)) {
     const cleaned = {};
     for (const [method, rule] of Object.entries(body.paymentSchedules).slice(0, 50)) {
-      if (!rule || typeof rule !== 'object') continue;
+      if (!isSafeObjectKey(method) || !rule || typeof rule !== 'object') continue;
       cleaned[cleanStr(method, 30)] = {
         enabled: Boolean(rule.enabled),
         closingDay: clampInt(rule.closingDay, 1, 31, 31),
@@ -862,7 +923,6 @@ function requireAdmin(req, res, next) {
   res.status(403).json({ error: '管理画面パスワードの認証が必要です' });
 }
 
-// ユーザーIDの厳格解決（一般ユーザーはセッションに紐づくIDのみ、管理者のみ切替許可）
 function resolveUserId(req) {
   const cookies = parseCookies(req);
   const cookieUser = String(cookies.rm_user || '').trim();
@@ -897,6 +957,7 @@ function getPublicSettings(req = null) {
     users: visibleUsers.length > 0 ? visibleUsers : [allUsers[0]],
     currentUserId,
     currentUserName: (allUsers.find((u) => u.id === currentUserId) || allUsers[0]).name,
+    minPasswordLength: MIN_PASSWORD_LENGTH,
     ...uPrefs,
     ocrEngine: s.ocrEngine,
     ocrMaxSide: Number(s.ocrMaxSide) || 1260,
@@ -904,7 +965,7 @@ function getPublicSettings(req = null) {
   };
 }
 
-// --- SSE（ユーザー別リアルタイム同期） ---
+// --- SSE（接続数制限付きリアルタイム同期） ---
 const sseClients = new Set();
 
 function broadcastUpdate(type = 'all', targetUserId = null) {
@@ -916,8 +977,16 @@ function broadcastUpdate(type = 'all', targetUserId = null) {
   }
 }
 
-// --- HTTP セキュリティヘッダー付与ミドルウェア ---
+// --- ネットワーク境界（IP許可リスト・Origin/Referer検証・CSRF・セキュリティヘッダー） ---
 app.use((req, res, next) => {
+  if (ALLOWED_IPS.size > 0) {
+    const ip = getClientIp(req);
+    if (!ALLOWED_IPS.has(ip)) {
+      writeAuditLog(req, 'IP_BLOCKED', `許可外IPからのアクセス拒否: ${ip}`);
+      return res.status(403).json({ error: 'アクセスが許可されていないIPアドレスです' });
+    }
+  }
+
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -932,7 +1001,42 @@ app.use((req, res, next) => {
   next();
 });
 
-// --- Multer（画像アップロード + マジックナンバー検証） ---
+// 状態変更リクエスト（POST/PUT/PATCH/DELETE）に対するCSRF / Origin検証
+app.use('/api', (req, res, next) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+
+  const expectedHost = String(req.headers.host || '').toLowerCase();
+  const origin = String(req.headers.origin || '').trim();
+  const referer = String(req.headers.referer || '').trim();
+
+  if (origin && expectedHost) {
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      if (originHost !== expectedHost) {
+        writeAuditLog(req, 'CSRF_ORIGIN_BLOCKED', `不正Origin: ${origin}`);
+        return res.status(403).json({ error: '不正なオリジンからのリクエストです' });
+      }
+    } catch {
+      return res.status(403).json({ error: '不正なOriginヘッダーです' });
+    }
+  } else if (!origin && referer && expectedHost) {
+    try {
+      const refHost = new URL(referer).host.toLowerCase();
+      if (refHost !== expectedHost) {
+        writeAuditLog(req, 'CSRF_REFERER_BLOCKED', `不正Referer: ${referer}`);
+        return res.status(403).json({ error: '不正なリファラーからのリクエストです' });
+      }
+    } catch {}
+  }
+
+  const csrfHeader = String(req.headers['x-requested-with'] || '').trim();
+  if (!csrfHeader) {
+    return res.status(403).json({ error: 'CSRF保護ヘッダー（X-Requested-With）が必要です' });
+  }
+  return next();
+});
+
+// --- Multer（画像アップロード + マジックナンバー検証 + 期限切れ未紐付け整理） ---
 const multerStorage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, UPLOAD_DIR),
   filename: (req, file, cb) => {
@@ -958,19 +1062,34 @@ function verifyImageMagicBytes(filePath) {
     fs.closeSync(fd);
     if (bytesRead < 4) return false;
 
-    // JPEG: FF D8 FF
     if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
-    // PNG: 89 50 4E 47 0D 0A 1A 0A
     if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return true;
-    // GIF: 47 49 46 38
     if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return true;
-    // WebP: RIFF....WEBP
     if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return true;
-    // HEIC / AVIF: ....ftyp
     if (bytesRead >= 12 && buf.toString('ascii', 4, 8) === 'ftyp') return true;
     return false;
   } catch {
     return false;
+  }
+}
+
+function cleanupStaleUnlinkedUploads(maxAgeMs = 24 * 3600 * 1000) {
+  try {
+    const usedNames = new Set(
+      db.prepare("SELECT DISTINCT image_path FROM receipts WHERE image_path != ''").all().map((r) => path.basename(r.image_path))
+    );
+    const cutoff = Date.now() - maxAgeMs;
+    const staleRows = db.prepare('SELECT filename FROM upload_owners WHERE created_at < ?').all(cutoff);
+    for (const row of staleRows) {
+      if (usedNames.has(row.filename)) continue;
+      const full = path.join(UPLOAD_DIR, path.basename(row.filename));
+      if (fs.existsSync(full)) {
+        try { fs.unlinkSync(full); } catch {}
+      }
+      db.prepare('DELETE FROM upload_owners WHERE filename = ?').run(row.filename);
+    }
+  } catch (err) {
+    console.warn('[StaleUploadCleanup Warning]', err.message);
   }
 }
 
@@ -980,7 +1099,6 @@ app.use(express.json({ limit: '2mb' }));
 app.use('/api', apiGeneralLimiter);
 app.use(express.static(path.join(__dirname, 'public')));
 
-// アップロード画像の所有者チェック付き配信（他ユーザー画像のURL推測アクセスを防止）
 app.get('/uploads/:filename', requireAuth, (req, res) => {
   const safeName = path.basename(String(req.params.filename || ''));
   if (!safeName || safeName !== req.params.filename) {
@@ -1006,7 +1124,6 @@ app.get('/uploads/:filename', requireAuth, (req, res) => {
   res.sendFile(fullPath);
 });
 
-// ヘルスチェック
 app.get('/api/health', (req, res) => {
   res.json({ ok: true });
 });
@@ -1023,7 +1140,8 @@ app.get('/api/auth/status', (req, res) => {
     isAdmin: isAdminAuthenticated(req),
     userId: currentUser.id,
     userName: currentUser.name,
-    adminUsername: cleanStr(s.adminUsername || ENV_ADMIN_USERNAME, 50)
+    adminUsername: cleanStr(s.adminUsername || ENV_ADMIN_USERNAME, 50),
+    minPasswordLength: MIN_PASSWORD_LENGTH
   });
 });
 
@@ -1048,8 +1166,8 @@ app.post('/api/auth/login', authLimiter, (req, res) => {
     clearLoginFailure(req, 'app');
     writeAuditLog(req, 'LOGIN_SUCCESS', `アカウント「${matchedUser.name}」(${matchedUser.id}) ログイン成功`);
     res.setHeader('Set-Cookie', [
-      buildCookie(req, 'rm_auth', getAppAuthToken(matchedUser), 2592000),
-      buildCookie(req, 'rm_user', encodeURIComponent(matchedUser.id), 2592000)
+      buildCookie(req, 'rm_auth', getAppAuthToken(matchedUser), SESSION_MAX_AGE_SEC),
+      buildCookie(req, 'rm_user', encodeURIComponent(matchedUser.id), SESSION_MAX_AGE_SEC)
     ]);
     return res.json({ ok: true, userId: matchedUser.id, userName: matchedUser.name });
   }
@@ -1105,10 +1223,10 @@ app.post('/api/admin/login', authLimiter, (req, res) => {
 
     const respCookies = [
       buildCookie(req, 'rm_admin', getAdminToken(), 86400),
-      buildCookie(req, 'rm_user', encodeURIComponent(targetUser.id), 2592000)
+      buildCookie(req, 'rm_user', encodeURIComponent(targetUser.id), SESSION_MAX_AGE_SEC)
     ];
     if (s.requireAppAuth) {
-      respCookies.push(buildCookie(req, 'rm_auth', getAppAuthToken(targetUser), 2592000));
+      respCookies.push(buildCookie(req, 'rm_auth', getAppAuthToken(targetUser), SESSION_MAX_AGE_SEC));
     }
     res.setHeader('Set-Cookie', respCookies);
     return res.json({ ok: true, userId: targetUser.id, userName: targetUser.name });
@@ -1132,6 +1250,13 @@ app.post('/api/admin/logout', (req, res) => {
   res.json({ ok: true });
 });
 
+// 全ユーザーの既存セッションを一斉無効化（インシデント対応・緊急ロックダウン）
+app.post('/api/admin/revoke-sessions', requireAdmin, (req, res) => {
+  revokeAllUserSessions();
+  writeAuditLog(req, 'REVOKE_ALL_SESSIONS', '全ユーザーの既存セッションを強制無効化しました');
+  res.json({ ok: true });
+});
+
 // --- 監査ログ API ---
 app.get('/api/admin/audit-logs', requireAdmin, (req, res) => {
   const rows = db.prepare('SELECT id, timestamp, ip, action, detail FROM audit_logs ORDER BY id DESC LIMIT 100').all();
@@ -1144,7 +1269,7 @@ app.delete('/api/admin/audit-logs', requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
-// --- 設定 API（全体 ＆ ユーザー個別 ＆ 個人パスワード変更） ---
+// --- 設定 API ---
 app.get('/api/settings', requireAuth, (req, res) => {
   res.json(getPublicSettings(req));
 });
@@ -1165,7 +1290,9 @@ app.post('/api/user/password', requireAuth, authLimiter, (req, res) => {
   const nextPw = String(newPassword || '').trim();
 
   if (!curPw) return res.status(400).json({ error: '現在のパスワードを入力してください' });
-  if (nextPw.length < 4) return res.status(400).json({ error: '新しいパスワードは4文字以上で入力してください' });
+  if (nextPw.length < MIN_PASSWORD_LENGTH) {
+    return res.status(400).json({ error: `新しいパスワードは${MIN_PASSWORD_LENGTH}文字以上で入力してください` });
+  }
 
   const users = getUsersList();
   const idx = users.findIndex((u) => u.id === userId);
@@ -1189,8 +1316,8 @@ app.post('/api/user/password', requireAuth, authLimiter, (req, res) => {
   writeAuditLog(req, 'USER_PW_CHANGE', `[${userId}] 個人パスワードを変更`);
 
   res.setHeader('Set-Cookie', [
-    buildCookie(req, 'rm_auth', getAppAuthToken(updatedUser), 2592000),
-    buildCookie(req, 'rm_user', encodeURIComponent(updatedUser.id), 2592000)
+    buildCookie(req, 'rm_auth', getAppAuthToken(updatedUser), SESSION_MAX_AGE_SEC),
+    buildCookie(req, 'rm_user', encodeURIComponent(updatedUser.id), SESSION_MAX_AGE_SEC)
   ]);
   res.json({ ok: true });
 });
@@ -1229,7 +1356,7 @@ function getStorageStats() {
 app.get('/api/admin/settings', requireAdmin, (req, res) => {
   const s = getAppSettings();
   const backups = fs.readdirSync(BACKUP_DIR)
-    .filter((f) => f.endsWith('.db'))
+    .filter((f) => f.endsWith('.db') || f.endsWith('.enc'))
     .sort()
     .reverse()
     .map((f) => {
@@ -1237,7 +1364,6 @@ app.get('/api/admin/settings', requireAdmin, (req, res) => {
       return { filename: f, sizeKB: Math.round(stat.size / 1024), mtime: stat.mtime };
     });
 
-  // 管理者画面でも他ユーザーのパスワード平文は返却しない（リセット専用）
   const safeUsers = getUsersList().map(({ id, name }) => ({ id, name, password: '' }));
 
   res.json({
@@ -1260,7 +1386,8 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
 
   if (Array.isArray(body.users) && body.users.length > 0) {
     if (body.users.length > 50) return res.status(400).json({ error: 'ユーザー数は50件以下にしてください' });
-    const existingMap = new Map(getUsersList().map((u) => [u.id, u]));
+    const existingList = getUsersList();
+    const existingMap = new Map(existingList.map((u) => [u.id, u]));
     const sanitized = [];
 
     for (let idx = 0; idx < body.users.length; idx++) {
@@ -1271,11 +1398,11 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
       const prevUser = existingMap.get(id);
       const rawPw = String(u.password ?? '').trim();
 
-      if (!prevUser && rawPw.length < 4) {
-        return res.status(400).json({ error: `新規ユーザー「${name}」のパスワードは4文字以上で必須入力です` });
+      if (!prevUser && rawPw.length < MIN_PASSWORD_LENGTH) {
+        return res.status(400).json({ error: `新規ユーザー「${name}」のパスワードは${MIN_PASSWORD_LENGTH}文字以上で必須入力です` });
       }
-      if (rawPw.length > 0 && rawPw.length < 4) {
-        return res.status(400).json({ error: `ユーザー「${name}」のパスワードは4文字以上にしてください` });
+      if (rawPw.length > 0 && rawPw.length < MIN_PASSWORD_LENGTH) {
+        return res.status(400).json({ error: `ユーザー「${name}」のパスワードは${MIN_PASSWORD_LENGTH}文字以上にしてください` });
       }
 
       let passwordHash;
@@ -1298,6 +1425,18 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
     if (!sanitized.some((u) => u.id === 'default')) {
       sanitized[0] = { ...sanitized[0], id: 'default' };
     }
+
+    // 削除されたユーザーのプロフィール・個別設定をクリーンアップ
+    const keepIds = new Set(sanitized.map((u) => u.id));
+    for (const oldU of existingList) {
+      if (!keepIds.has(oldU.id) && oldU.id !== 'default') {
+        db.prepare('DELETE FROM user_profiles WHERE user_id = ?').run(oldU.id);
+        db.prepare('DELETE FROM user_settings WHERE user_id = ?').run(oldU.id);
+        db.prepare('DELETE FROM upload_owners WHERE user_id = ?').run(oldU.id);
+        writeAuditLog(req, 'USER_DELETED', `ユーザー「${oldU.name}」(${oldU.id}) を削除`);
+      }
+    }
+
     updates.users = sanitized.map(({ id, name, password }) => ({ id, name, password }));
     upsertUserProfiles(sanitized, bumpedUserIds);
   }
@@ -1315,8 +1454,8 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
 
   if (typeof body.newAdminPassword === 'string' && body.newAdminPassword.trim().length > 0) {
     const nextAdminPw = body.newAdminPassword.trim();
-    if (nextAdminPw.length < 4) {
-      return res.status(400).json({ error: '管理パスワードは4文字以上にしてください' });
+    if (nextAdminPw.length < MIN_PASSWORD_LENGTH) {
+      return res.status(400).json({ error: `管理パスワードは${MIN_PASSWORD_LENGTH}文字以上にしてください` });
     }
     updates.adminPassword = hashPassword(nextAdminPw);
   }
@@ -1784,15 +1923,24 @@ function processRecurringIncomes(forceNow = false, targetUserId = null) {
   return postedCount;
 }
 
-// --- SSE ---
+// --- SSE（接続数制限付き） ---
 app.get('/api/events', requireAuth, (req, res) => {
+  const ip = getClientIp(req);
+  let ipCount = 0;
+  for (const c of sseClients) {
+    if (c.ip === ip) ipCount++;
+  }
+  if (sseClients.size >= MAX_SSE_CLIENTS || ipCount >= MAX_SSE_PER_IP) {
+    return res.status(429).json({ error: 'リアルタイム同期の同時接続数が上限に達しました' });
+  }
+
   const streamUserId = resolveUserId(req);
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.write(`data: ${JSON.stringify({ type: 'connected', userId: streamUserId })}\n\n`);
 
-  const client = { res, userId: streamUserId };
+  const client = { res, userId: streamUserId, ip };
   sseClients.add(client);
   const keepAlive = setInterval(() => res.write(': ping\n\n'), 25000);
   req.on('close', () => { clearInterval(keepAlive); sseClients.delete(client); });
@@ -2038,6 +2186,7 @@ app.post('/api/upload', requireAuth, (req, res, next) => {
     fs.unlink(fullPath, () => {});
     return res.status(400).json({ error: '有効な画像ファイルではありません' });
   }
+  hardenFilePermissions(fullPath);
   const userId = resolveUserId(req);
   db.prepare(`
     INSERT INTO upload_owners (filename, user_id, created_at)
@@ -2070,16 +2219,20 @@ app.post('/api/ocr', requireAuth, heavyAiLimiter, async (req, res) => {
 
     const s = getAppSettings();
     const uPrefs = getUserSettings(userId);
-    const targetEngine = engine === 'auto' ? s.ocrEngine : engine;
-    const result = await recognizeReceipt(fullPath, targetEngine, {
-      maxSide: Number(s.ocrMaxSide) || 1260,
-      categories: uPrefs.categories,
-      paymentMethods: uPrefs.paymentMethods
-    });
+    const targetEngine = ['transformers', 'tesseract'].includes(engine) ? engine : s.ocrEngine;
+    const result = await withTimeout(
+      recognizeReceipt(fullPath, targetEngine, {
+        maxSide: Number(s.ocrMaxSide) || 1260,
+        categories: uPrefs.categories,
+        paymentMethods: uPrefs.paymentMethods
+      }),
+      OCR_TIMEOUT_MS,
+      'OCR解析'
+    );
     res.json(result);
   } catch (err) {
     console.error('[OCR Error]', err.message);
-    res.status(500).json({ error: 'OCR解析に失敗しました' });
+    res.status(500).json({ error: err.message || 'OCR解析に失敗しました' });
   }
 });
 
@@ -2090,7 +2243,7 @@ app.post('/api/ai-menu', requireAuth, heavyAiLimiter, async (req, res) => {
       return res.status(400).json({ error: '食材リストの形式が不正です' });
     }
     const sanitizedIngredients = ingredients.map((x) => cleanStr(x, 60)).filter(Boolean);
-    const result = await generateMenuCandidates(sanitizedIngredients);
+    const result = await withTimeout(generateMenuCandidates(sanitizedIngredients), OCR_TIMEOUT_MS, 'メニュー候補生成');
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err.message || 'メニュー候補の生成に失敗しました' });
@@ -2106,11 +2259,15 @@ app.post('/api/ai-diagnose', requireAuth, heavyAiLimiter, async (req, res) => {
     const allReceipts = getAllReceipts(userId);
     const allIncomes = db.prepare('SELECT * FROM incomes WHERE user_id = ?').all(userId);
     const uPrefs = getUserSettings(userId);
-    const result = await diagnoseHousehold({ period: cleanPeriod, mode: validMode, receipts: allReceipts, incomes: allIncomes, settings: uPrefs });
+    const result = await withTimeout(
+      diagnoseHousehold({ period: cleanPeriod, mode: validMode, receipts: allReceipts, incomes: allIncomes, settings: uPrefs }),
+      OCR_TIMEOUT_MS,
+      '家計診断'
+    );
     res.json(result);
   } catch (err) {
     console.error('[AI Diagnose Error]', err.message);
-    res.status(500).json({ error: 'AI家計診断に失敗しました' });
+    res.status(500).json({ error: err.message || 'AI家計診断に失敗しました' });
   }
 });
 
@@ -2217,6 +2374,11 @@ app.post('/api/import', requireAdmin, (req, res) => {
     return res.status(400).json({ error: 'JSONフォーマットが不正、または件数が上限を超えています' });
   }
 
+  const totalImportItems = receiptList.reduce((acc, r) => acc + (Array.isArray(r?.items) ? r.items.length : 0), 0);
+  if (totalImportItems > 30000) {
+    return res.status(400).json({ error: 'インポート明細数が上限（30,000件）を超えています' });
+  }
+
   const runImport = db.transaction(() => {
     if (validMode === 'overwrite') {
       db.prepare('DELETE FROM receipts WHERE user_id = ?').run(userId);
@@ -2225,7 +2387,7 @@ app.post('/api/import', requireAdmin, (req, res) => {
       if (goalList.length > 0) db.prepare('DELETE FROM savings_goals WHERE user_id = ?').run(userId);
     }
     for (const r of receiptList) {
-      if (!r || !cleanStr(r.store, 80)) continue;
+      if (!r || typeof r !== 'object' || !cleanStr(r.store, 80)) continue;
       const id = cleanStr(r.id, 40) || `r_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
       const exists = db.prepare('SELECT id FROM receipts WHERE id = ? AND user_id = ?').get(id, userId);
       if (exists) updateReceiptTx(id, { ...r, id }, userId);
@@ -2239,7 +2401,7 @@ app.post('/api/import', requireAdmin, (req, res) => {
         amount = excluded.amount, receiver = excluded.receiver, memo = excluded.memo
     `);
     for (const inc of incomeList.slice(0, 5000)) {
-      if (!inc) continue;
+      if (!inc || typeof inc !== 'object') continue;
       const id = cleanStr(inc.id, 40) || `inc_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
       const incDate = isValidDateStr(inc.date) ? inc.date : getTodayJST();
       upsertInc.run(id, userId, incDate, cleanStr(inc.title, 80) || '収入', cleanStr(inc.category, 30) || '給与・バイト', clampInt(inc.amount, 0, 1000000000, 0), cleanStr(inc.receiver, 30) || '自分', cleanStr(inc.memo, 200));
@@ -2251,7 +2413,7 @@ app.post('/api/import', requireAdmin, (req, res) => {
         name = excluded.name, category = excluded.category, storage = excluded.storage, level = excluded.level, note = excluded.note
     `);
     for (const st of stockList.slice(0, 2000)) {
-      if (!st) continue;
+      if (!st || typeof st !== 'object') continue;
       const id = cleanStr(st.id, 40) || `stk_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
       const lvl = ['full', 'low', 'empty'].includes(st.level) ? st.level : 'full';
       upsertStk.run(id, userId, cleanStr(st.name, 80) || '常備品', cleanStr(st.category, 30) || '日用品', cleanStr(st.storage, 20) || '常温', lvl, cleanStr(st.note, 150));
@@ -2263,7 +2425,7 @@ app.post('/api/import', requireAdmin, (req, res) => {
         title = excluded.title, target_amount = excluded.target_amount, saved_amount = excluded.saved_amount, deadline = excluded.deadline, memo = excluded.memo
     `);
     for (const g of goalList.slice(0, 1000)) {
-      if (!g) continue;
+      if (!g || typeof g !== 'object') continue;
       const id = cleanStr(g.id, 40) || `goal_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
       const dl = g.deadline && isValidDateStr(g.deadline) ? g.deadline : '';
       upsertGoal.run(id, userId, cleanStr(g.title, 60) || '貯金目標', clampInt(g.target_amount ?? g.targetAmount, 0, 1000000000, 0), clampInt(g.saved_amount ?? g.savedAmount, 0, 1000000000, 0), dl, cleanStr(g.memo, 200));
@@ -2337,19 +2499,48 @@ app.delete('/api/shopping', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-// --- バックアップ（世代管理・外部保管先対応） ---
+// --- バックアップ（整合性検証・任意AES-256-GCM暗号化・世代管理） ---
+function encryptBackupFile(rawPath, encPath, passphrase) {
+  const salt = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(12);
+  const key = crypto.scryptSync(passphrase, salt, 32);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const plaintext = fs.readFileSync(rawPath);
+  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  // フォーマット: MAGIC(8B) + SALT(16B) + IV(12B) + TAG(16B) + CIPHERTEXT
+  const header = Buffer.concat([Buffer.from('RMBKENC1', 'ascii'), salt, iv, authTag]);
+  fs.writeFileSync(encPath, Buffer.concat([header, encrypted]));
+  hardenFilePermissions(encPath);
+  fs.unlinkSync(rawPath);
+}
+
 async function runBackup() {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  hardenDirPermissions(BACKUP_DIR);
+  runDbIntegrityCheck();
+
   const now = new Date();
   const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
-  const dest = path.join(BACKUP_DIR, `receipts_${stamp}.db`);
-  await db.backup(dest);
+  const rawDest = path.join(BACKUP_DIR, `receipts_${stamp}.db`);
+  await db.backup(rawDest);
+  hardenFilePermissions(rawDest);
 
-  const files = fs.readdirSync(BACKUP_DIR).filter((f) => f.endsWith('.db')).sort().reverse();
+  let finalName = path.basename(rawDest);
+  if (BACKUP_ENCRYPT_KEY) {
+    const encDest = `${rawDest}.enc`;
+    encryptBackupFile(rawDest, encDest, BACKUP_ENCRYPT_KEY);
+    finalName = path.basename(encDest);
+  }
+
+  const files = fs.readdirSync(BACKUP_DIR)
+    .filter((f) => f.endsWith('.db') || f.endsWith('.enc'))
+    .sort()
+    .reverse();
   files.slice(BACKUP_MAX_FILES).forEach((f) => {
     try { fs.unlinkSync(path.join(BACKUP_DIR, f)); } catch {}
   });
-  return path.basename(dest);
+  return finalName;
 }
 
 app.post('/api/admin/backup', requireAdmin, async (req, res) => {
@@ -2366,14 +2557,15 @@ app.post('/api/admin/backup', requireAdmin, async (req, res) => {
 app.get('/api/admin/backups/:filename', requireAdmin, (req, res) => {
   const safeName = path.basename(String(req.params.filename || ''));
   const fullPath = path.join(BACKUP_DIR, safeName);
-  if (!safeName.endsWith('.db') || safeName !== req.params.filename || !fs.existsSync(fullPath)) {
+  const validExt = safeName.endsWith('.db') || safeName.endsWith('.enc');
+  if (!validExt || safeName !== req.params.filename || !fs.existsSync(fullPath)) {
     return res.status(404).json({ error: 'バックアップファイルが見つかりません' });
   }
   writeAuditLog(req, 'BACKUP_DOWNLOAD', safeName);
   res.download(fullPath, safeName);
 });
 
-// --- グローバルエラーハンドラ（内部情報の漏洩防止） ---
+// --- グローバルエラーハンドラ ---
 app.use((err, req, res, next) => {
   if (err && err.type === 'entity.too.large') {
     return res.status(413).json({ error: '送信データサイズが上限を超えています' });
@@ -2387,11 +2579,13 @@ app.use((err, req, res, next) => {
 cron.schedule('15 0 * * *', () => {
   processRecurringExpenses(false);
   processRecurringIncomes(false);
+  cleanupStaleUnlinkedUploads();
 });
 if (cron.validate(BACKUP_CRON)) cron.schedule(BACKUP_CRON, () => runBackup().catch((e) => console.error('[Cron Backup Error]', e.message)));
 
 processRecurringExpenses(false);
 processRecurringIncomes(false);
+cleanupStaleUnlinkedUploads();
 
 // --- サーバー起動・グレースフルシャットダウン ---
 function getLanAddresses() {
@@ -2412,7 +2606,12 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`ローカルアクセス     : http://localhost:${PORT}`);
   getLanAddresses().forEach((ip) => console.log(`他端末アクセス       : http://${ip}:${PORT}`));
   console.log(`Webログイン認証      : ${s.requireAppAuth ? '有効 (scryptハッシュ認証)' : '無効'}`);
-  console.log(`バックアップ先       : ${BACKUP_DIR} (最大${BACKUP_MAX_FILES}世代)`);
+  console.log(`パスワード最低長     : ${MIN_PASSWORD_LENGTH}文字`);
+  console.log(`バックアップ先       : ${BACKUP_DIR} (最大${BACKUP_MAX_FILES}世代 / 暗号化:${BACKUP_ENCRYPT_KEY ? '有効' : '無効'})`);
+  if (ALLOWED_IPS.size > 0) console.log(`IP許可リスト         : ${[...ALLOWED_IPS].join(', ')}`);
+  if (verifyPassword('0000', ENV_APP_PASSWORD) || verifyPassword('admin', ENV_ADMIN_PASSWORD)) {
+    console.warn('[Security Warning] 初期パスワードのまま運用されています。管理画面または.envから必ず変更してください。');
+  }
   console.log('==========================================');
 });
 
