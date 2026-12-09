@@ -11,6 +11,9 @@ const PAYMENT_METHODS = [
   '現金', 'クレジットカード', 'PayPay・QR決済', '電子マネー・交通系IC', 'デビットカード', 'ポイント・商品券', '口座振替', 'その他'
 ];
 
+const MODELS_CACHE_DIR = path.resolve(__dirname, 'models');
+const TESSDATA_CACHE_DIR = path.resolve(__dirname, 'tessdata');
+
 let tfProcessor = null;
 let tfModel = null;
 let tfLoadedKey = null;
@@ -22,18 +25,41 @@ function enqueueInference(taskFn) {
   return next;
 }
 
+function isValidCalendarDate(dateStr) {
+  if (typeof dateStr !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+function safeCleanText(val, maxLen = 100) {
+  return String(val ?? '').replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, maxLen);
+}
+
+function clampAmount(val, min = 0, max = 100000000, fallback = 0) {
+  const n = Math.round(Number(val));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
 async function getTransformersEngine() {
-  const modelId = (process.env.LOCAL_ONNX_MODEL || 'onnx-community/Qwen2.5-VL-3B-Instruct-ONNX').trim();
-  const device = (process.env.LOCAL_ONNX_DEVICE || 'cpu').trim();
+  const allowedModelPrefixes = ['onnx-community/', 'Xenova/'];
+  const rawModelId = safeCleanText(process.env.LOCAL_ONNX_MODEL || 'onnx-community/Qwen2.5-VL-3B-Instruct-ONNX', 120);
+  const modelId = allowedModelPrefixes.some((p) => rawModelId.startsWith(p))
+    ? rawModelId
+    : 'onnx-community/Qwen2.5-VL-3B-Instruct-ONNX';
+  const rawDevice = safeCleanText(process.env.LOCAL_ONNX_DEVICE || 'cpu', 20);
+  const device = ['cpu', 'webgpu', 'cuda', 'dml'].includes(rawDevice) ? rawDevice : 'cpu';
   const cacheKey = `${modelId}::${device}`;
 
   if (tfModel && tfProcessor && tfLoadedKey === cacheKey) {
     return { processor: tfProcessor, model: tfModel, modelId };
   }
 
+  fs.mkdirSync(MODELS_CACHE_DIR, { recursive: true });
   console.log(`[OCR] ローカルモデルをメモリにロード中... (${modelId} / device=${device})`);
   const { AutoProcessor, AutoModelForImageTextToText, env } = await import('@huggingface/transformers');
-  env.cacheDir = path.join(__dirname, 'models');
+  env.cacheDir = MODELS_CACHE_DIR;
 
   tfProcessor = await AutoProcessor.from_pretrained(modelId);
   tfModel = await AutoModelForImageTextToText.from_pretrained(modelId, {
@@ -51,32 +77,47 @@ async function getTransformersEngine() {
 }
 
 function normalizeParsedData(parsed, engineName, rawText = '', activeCategories = CATEGORIES, activePayments = PAYMENT_METHODS) {
-  const numOrNull = (v) => (v === null || v === undefined || v === '' || isNaN(Number(v)) ? null : Math.round(Number(v)));
+  const src = parsed && typeof parsed === 'object' ? parsed : {};
+  const numOrNull = (v) => {
+    if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null;
+    const n = Number(v);
+    if (!Number.isFinite(n)) return null;
+    return Math.min(100000000, Math.max(-100000000, Math.round(n)));
+  };
+
+  const safeCats = Array.isArray(activeCategories) && activeCategories.length > 0 ? activeCategories : CATEGORIES;
+  const safePays = Array.isArray(activePayments) && activePayments.length > 0 ? activePayments : PAYMENT_METHODS;
+  const rawItems = Array.isArray(src.items) ? src.items.slice(0, 200) : [];
+
+  const normalizedItems = rawItems
+    .filter((it) => it && typeof it === 'object')
+    .map((it) => ({
+      name: safeCleanText(it.name, 100),
+      unitPrice: clampAmount(it.unitPrice, 0, 10000000, 0),
+      qty: clampAmount(it.qty, 1, 9999, 1),
+      taxMode: ['inc', 'ex8', 'ex10'].includes(it.taxMode) ? it.taxMode : 'inc',
+      discountVal: clampAmount(it.discountVal, 0, 10000000, 0),
+      discountType: it.discountType === 'percent' ? 'percent' : 'yen',
+      category: safeCats.includes(it.category) ? it.category : (safeCats[safeCats.length - 1] || 'その他'),
+      storage: STORAGES.includes(it.storage) ? it.storage : '冷蔵'
+    }))
+    .filter((it) => it.name);
 
   return {
-    engine: engineName,
-    date: /^\d{4}-\d{2}-\d{2}$/.test(parsed.date || '') ? parsed.date : '',
-    store: (parsed.store || '').trim(),
-    paymentMethod: activePayments.includes(parsed.paymentMethod) ? parsed.paymentMethod : (activePayments[0] || '現金'),
-    overallDiscount: Math.max(0, Math.round(Number(parsed.overallDiscount) || 0)),
-    overallDiscountReason: (parsed.overallDiscountReason || '').trim(),
-    taxType: parsed.taxType === '外税' ? '外税' : '内税',
-    tax8Base: numOrNull(parsed.tax8Base),
-    tax8Amount: numOrNull(parsed.tax8Amount),
-    tax10Base: numOrNull(parsed.tax10Base),
-    tax10Amount: numOrNull(parsed.tax10Amount),
-    total: numOrNull(parsed.total),
-    items: (parsed.items || []).map((it) => ({
-      name: String(it.name || '').trim(),
-      unitPrice: Math.max(0, Number(it.unitPrice) || 0),
-      qty: Math.max(1, Number(it.qty) || 1),
-      taxMode: ['inc', 'ex8', 'ex10'].includes(it.taxMode) ? it.taxMode : 'inc',
-      discountVal: Math.max(0, Number(it.discountVal) || 0),
-      discountType: it.discountType === 'percent' ? 'percent' : 'yen',
-      category: activeCategories.includes(it.category) ? it.category : (activeCategories[activeCategories.length - 1] || 'その他'),
-      storage: STORAGES.includes(it.storage) ? it.storage : '冷蔵'
-    })).filter((it) => it.name),
-    rawText
+    engine: safeCleanText(engineName, 80),
+    date: isValidCalendarDate(src.date) ? src.date : '',
+    store: safeCleanText(src.store, 80),
+    paymentMethod: safePays.includes(src.paymentMethod) ? src.paymentMethod : (safePays[0] || '現金'),
+    overallDiscount: clampAmount(src.overallDiscount, 0, 10000000, 0),
+    overallDiscountReason: safeCleanText(src.overallDiscountReason, 100),
+    taxType: src.taxType === '外税' ? '外税' : '内税',
+    tax8Base: numOrNull(src.tax8Base),
+    tax8Amount: numOrNull(src.tax8Amount),
+    tax10Base: numOrNull(src.tax10Base),
+    tax10Amount: numOrNull(src.tax10Amount),
+    total: numOrNull(src.total),
+    items: normalizedItems,
+    rawText: safeCleanText(rawText, 8000)
   };
 }
 
@@ -88,7 +129,7 @@ async function runTransformersInference(filePath, options = {}) {
   const activePayments = Array.isArray(options.paymentMethods) && options.paymentMethods.length > 0 ? options.paymentMethods : PAYMENT_METHODS;
 
   let image = await RawImage.read(filePath);
-  const maxSide = Number(options.maxSide || process.env.OCR_MAX_IMAGE_SIDE || 1260);
+  const maxSide = clampAmount(options.maxSide || process.env.OCR_MAX_IMAGE_SIDE || 1260, 480, 2400, 1260);
   let targetW = image.width;
   let targetH = image.height;
 
@@ -136,24 +177,10 @@ async function runTransformersInference(filePath, options = {}) {
 - レシート全体の小計後に引かれている割引（全体割引・クーポン・会員割引等）は overallDiscount と overallDiscountReason に記載する。
 - レシート下部の「8%対象」「内消費税8%」「外税8%」「10%対象」などを読み取り、taxType・tax8Base・tax8Amount・tax10Base・tax10Amount に反映する。`;
 
-  const messages = [
-    {
-      role: 'user',
-      content: [
-        { type: 'image' },
-        { type: 'text', text: prompt }
-      ]
-    }
-  ];
-
+  const messages = [{ role: 'user', content: [{ type: 'image' }, { type: 'text', text: prompt }] }];
   const chatText = processor.apply_chat_template(messages, { add_generation_prompt: true });
   const inputs = await processor(chatText, [image]);
-
-  const generatedIds = await model.generate({
-    ...inputs,
-    max_new_tokens: 1280,
-    do_sample: false
-  });
+  const generatedIds = await model.generate({ ...inputs, max_new_tokens: 1280, do_sample: false });
 
   const promptLen = inputs.input_ids.dims.at(-1);
   const trimmedIds = generatedIds.slice(null, [promptLen, null]);
@@ -171,14 +198,12 @@ function parseWithTransformersJS(filePath, options = {}) {
   return enqueueInference(() => runTransformersInference(filePath, options));
 }
 
-// --- フォールバック用 Tesseract.js ---
 let tesseractWorker = null;
 
 async function parseWithTesseract(filePath, options = {}) {
   if (!tesseractWorker) {
-    const cachePath = path.join(__dirname, 'tessdata');
-    fs.mkdirSync(cachePath, { recursive: true });
-    tesseractWorker = await createWorker(['eng', 'jpn'], 1, { cachePath });
+    fs.mkdirSync(TESSDATA_CACHE_DIR, { recursive: true });
+    tesseractWorker = await createWorker(['eng', 'jpn'], 1, { cachePath: TESSDATA_CACHE_DIR });
   }
   const { data } = await tesseractWorker.recognize(filePath);
   const rawText = data.text || '';
@@ -188,8 +213,11 @@ async function parseWithTesseract(filePath, options = {}) {
   for (const line of lines) {
     const m = line.match(/(20\d{2})\s*[\/\-年.]\s*(\d{1,2})\s*[\/\-月.]\s*(\d{1,2})/);
     if (m) {
-      date = `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
-      break;
+      const candidate = `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+      if (isValidCalendarDate(candidate)) {
+        date = candidate;
+        break;
+      }
     }
   }
 
@@ -278,9 +306,23 @@ async function recognizeReceipt(filePath, preferredEngine = 'auto', options = {}
   return parseWithTransformersJS(filePath, options);
 }
 
-// --- AIによるメニュー候補（主菜・副菜＋買い足し食材抽出・排他キュー対応） ---
+function sanitizeMenuList(rawMenus) {
+  if (!Array.isArray(rawMenus)) return [];
+  return rawMenus.slice(0, 5).filter((m) => m && typeof m === 'object').map((m) => ({
+    title: safeCleanText(m.title, 80) || 'おすすめ家庭料理',
+    time: safeCleanText(m.time, 30) || '約15分',
+    description: safeCleanText(m.description, 400),
+    missingItems: Array.isArray(m.missingItems)
+      ? m.missingItems.slice(0, 10).map((x) => safeCleanText(x, 50)).filter(Boolean)
+      : []
+  })).filter((m) => m.description);
+}
+
 async function generateMenuCandidates(ingredients = []) {
-  const cleanList = ingredients.map((s) => String(s || '').trim()).filter(Boolean);
+  const cleanList = (Array.isArray(ingredients) ? ingredients : [])
+    .map((s) => safeCleanText(s, 60))
+    .filter(Boolean)
+    .slice(0, 20);
   if (cleanList.length === 0) {
     throw new Error('対象となる食材がありません');
   }
@@ -310,8 +352,9 @@ async function generateMenuCandidates(ingredients = []) {
         const match = rawOutput.match(/\{[\s\S]*\}/);
         if (match) {
           const parsed = JSON.parse(match[0]);
-          if (Array.isArray(parsed.menus) && parsed.menus.length > 0) {
-            return { source: 'ローカルAI (Qwen2.5-VL)', menus: parsed.menus };
+          const validMenus = sanitizeMenuList(parsed.menus);
+          if (validMenus.length > 0) {
+            return { source: 'ローカルAI (Qwen2.5-VL)', menus: validMenus };
           }
         }
         return null;
@@ -326,36 +369,38 @@ async function generateMenuCandidates(ingredients = []) {
   const secondItem = cleanList[1] || cleanList[0];
   const allJoined = cleanList.slice(0, 4).join('・');
 
-  const menus = [
-    {
-      title: `${allJoined}の甘辛スタミナ炒め`,
-      time: '約12分',
-      description: `冷蔵庫の「${allJoined}」を食べやすい大きさに切り、ごま油で炒めて醤油・みりん・砂糖（または焼肉のタレ）で絡めるメインおかずです。`,
-      missingItems: ['キャベツ', 'もやし']
-    },
-    {
-      title: `${mainItem}と${secondItem}の具だくさん味噌汁（または中華スープ）`,
-      time: '約10分',
-      description: `余りがちな「${mainItem}」と「${secondItem}」を一口大にして煮込むだけ。汁物にすることで野菜やタンパク質を一度に無理なく消費できます。`,
-      missingItems: ['豆腐', '長ねぎ']
-    },
-    {
-      title: `${mainItem}のふんわり卵とじ丼 / チーズ焼き`,
-      time: '約15分',
-      description: `「${mainItem}」をめんつゆでさっと煮て溶き卵でとじるか、耐熱皿に並べてチーズをのせトースターで焼き目をつける時短メニューです。`,
-      missingItems: ['卵', 'ピザ用チーズ']
-    }
-  ];
-
-  return { source: 'スマート献立提案', menus };
+  return {
+    source: 'スマート献立提案',
+    menus: sanitizeMenuList([
+      {
+        title: `${allJoined}の甘辛スタミナ炒め`,
+        time: '約12分',
+        description: `冷蔵庫の「${allJoined}」を食べやすい大きさに切り、ごま油で炒めて醤油・みりん・砂糖（または焼肉のタレ）で絡めるメインおかずです。`,
+        missingItems: ['キャベツ', 'もやし']
+      },
+      {
+        title: `${mainItem}と${secondItem}の具だくさん味噌汁（または中華スープ）`,
+        time: '約10分',
+        description: `余りがちな「${mainItem}」と「${secondItem}」を一口大にして煮込むだけ。汁物にすることで野菜やタンパク質を一度に無理なく消費できます。`,
+        missingItems: ['豆腐', '長ねぎ']
+      },
+      {
+        title: `${mainItem}のふんわり卵とじ丼 / チーズ焼き`,
+        time: '約15分',
+        description: `「${mainItem}」をめんつゆでさっと煮て溶き卵でとじるか、耐熱皿に並べてチーズをのせトースターで焼き目をつける時短メニューです。`,
+        missingItems: ['卵', 'ピザ用チーズ']
+      }
+    ])
+  };
 }
 
-// --- AIによる家計診断＆節約アドバイス（未確定レシートを除外: B-4） ---
 async function diagnoseHousehold({ period, mode, receipts = [], incomes = [], settings = {} }) {
+  const safeMode = ['month', 'year', 'all'].includes(mode) ? mode : 'month';
+  const safePeriod = safeCleanText(period, 10);
   const matchPeriod = (d) => {
-    if (!d) return false;
-    if (mode === 'all') return true;
-    return d.startsWith(period);
+    if (!isValidCalendarDate(d)) return false;
+    if (safeMode === 'all') return true;
+    return d.startsWith(safePeriod);
   };
 
   const calcSub = (it) => {
@@ -375,41 +420,41 @@ async function diagnoseHousehold({ period, mode, receipts = [], incomes = [], se
     return Math.max(0, s - (Math.max(0, Number(r.overallDiscount) || 0)));
   };
 
-  const confirmedReceipts = receipts.filter((r) => !r.isDraft);
+  const confirmedReceipts = (Array.isArray(receipts) ? receipts : []).filter((r) => r && !r.isDraft);
   const targetReceipts = confirmedReceipts.filter((r) => matchPeriod(r.date));
-  const targetIncomes = incomes.filter((i) => matchPeriod(i.date));
+  const targetIncomes = (Array.isArray(incomes) ? incomes : []).filter((i) => i && matchPeriod(i.date));
 
   const totalIncome = targetIncomes.reduce((s, i) => s + (Number(i.amount) || 0), 0);
   const totalExpense = targetReceipts.reduce((s, r) => s + getTot(r), 0);
   const balance = totalIncome - totalExpense;
 
   const catTotals = {};
-  let wastedAmt = 0;
-  let wastedCount = 0;
+  let wastedAmt = 0, wastedCount = 0;
   const wastedNames = {};
 
   targetReceipts.forEach((r) => {
     (r.items || []).forEach((it) => {
       const sub = calcSub(it);
-      const cat = it.category || 'その他';
+      const cat = safeCleanText(it.category, 30) || 'その他';
       catTotals[cat] = (catTotals[cat] || 0) + sub;
       if (it.status === 'wasted') {
         wastedAmt += sub;
         wastedCount += 1;
-        wastedNames[it.name] = (wastedNames[it.name] || 0) + 1;
+        const n = safeCleanText(it.name, 60);
+        if (n) wastedNames[n] = (wastedNames[n] || 0) + 1;
       }
     });
   });
 
   const sortedCats = Object.entries(catTotals).sort((a, b) => b[1] - a[1]);
   const topCat = sortedCats[0];
-  const budget = Number(settings.monthlyBudget) || 0;
+  const budget = Number(settings?.monthlyBudget) || 0;
 
   let prevDiffText = '';
-  if (mode === 'month' && /^\d{4}-\d{2}$/.test(period)) {
-    const [y, m] = period.split('-').map(Number);
-    const prevD = new Date(y, m - 2, 1);
-    const prevYm = `${prevD.getFullYear()}-${String(prevD.getMonth() + 1).padStart(2, '0')}`;
+  if (safeMode === 'month' && /^\d{4}-\d{2}$/.test(safePeriod)) {
+    const [y, m] = safePeriod.split('-').map(Number);
+    const prevD = new Date(Date.UTC(y, m - 2, 1));
+    const prevYm = `${prevD.getUTCFullYear()}-${String(prevD.getUTCMonth() + 1).padStart(2, '0')}`;
     const prevSpend = confirmedReceipts.filter((r) => (r.date || '').startsWith(prevYm)).reduce((s, r) => s + getTot(r), 0);
     if (prevSpend > 0) {
       const diff = totalExpense - prevSpend;
@@ -418,10 +463,10 @@ async function diagnoseHousehold({ period, mode, receipts = [], incomes = [], se
   }
 
   const lines = [
-    `【${mode === 'all' ? '全期間' : mode === 'year' ? `${period}年` : period} 家計診断サマリー】`,
+    `【${safeMode === 'all' ? '全期間' : safeMode === 'year' ? `${safePeriod}年` : safePeriod} 家計診断サマリー】`,
     `・総収入: ¥${totalIncome.toLocaleString()} ／ 総支出: ¥${totalExpense.toLocaleString()}（収支差額: ${balance >= 0 ? '+' : ''}¥${balance.toLocaleString()}）`,
     prevDiffText,
-    mode === 'month' && budget > 0
+    safeMode === 'month' && budget > 0
       ? `・月間予算（¥${budget.toLocaleString()}）に対して: ${totalExpense <= budget ? `残り ¥${(budget - totalExpense).toLocaleString()} の黒字ペースです。` : `¥${(totalExpense - budget).toLocaleString()} 予算を超過しています。`}`
       : '',
     '',
