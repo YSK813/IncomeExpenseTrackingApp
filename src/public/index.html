@@ -452,6 +452,35 @@
     .line-row:last-child { border-bottom: none; }
     .checked-text { text-decoration: line-through; color: var(--muted); }
 
+    /* 買い物リスト グループ見出し（B-7） */
+    .shop-group-header {
+      font-size: 0.78rem;
+      font-weight: 800;
+      color: var(--primary);
+      background: #eff6ff;
+      padding: 4px 10px;
+      border-radius: 6px;
+      margin: 8px 0 4px;
+    }
+    .qty-stepper {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: #f3f4f6;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 1px 4px;
+    }
+    .qty-stepper button {
+      border: none;
+      background: none;
+      font-weight: 800;
+      cursor: pointer;
+      color: var(--text);
+      padding: 1px 5px;
+      font-size: 0.82rem;
+    }
+
     /* 月間カレンダー */
     .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
     .cal-head { text-align: center; font-size: 0.76rem; font-weight: 700; color: var(--muted); padding: 4px 0; }
@@ -661,7 +690,9 @@
     body.dark-mode .item-row,
     body.dark-mode .sub-panel,
     body.dark-mode .tax-summary-box,
-    body.dark-mode .audit-table th { background: #162032; border-color: var(--border); color: var(--text); }
+    body.dark-mode .audit-table th,
+    body.dark-mode .qty-stepper { background: #162032; border-color: var(--border); color: var(--text); }
+    body.dark-mode .shop-group-header { background: rgba(59, 130, 246, 0.22); color: #93c5fd; }
     body.dark-mode .entry-mode-switch { background: #0f172a; }
     body.dark-mode .entry-mode-switch button.active.expense,
     body.dark-mode .entry-mode-switch button.active.income { background: var(--card); }
@@ -687,9 +718,7 @@
     body.dark-mode .bar-track { background: #334155; }
     body.dark-mode #draft-banner { background: rgba(234, 179, 8, 0.14) !important; border-color: #854d0e !important; }
     body.dark-mode #draft-banner span { color: #fde047 !important; }
-    body.dark-mode #recipe-result-box,
     body.dark-mode #ocr-raw-text,
-    body.dark-mode #ai-menu-result-box,
     body.dark-mode #ai-diagnose-result-box { background: #0f172a !important; color: var(--text) !important; }
   </style>
 </head>
@@ -1103,12 +1132,10 @@
               </div>
               <div style="display:flex; gap:6px; flex-wrap:wrap;">
                 <button type="button" class="btn btn-primary btn-sm" onclick="requestAIMenuCandidates(true)">🍳 AIメニュー候補（買物連携）</button>
-                <button type="button" class="btn btn-outline btn-sm" onclick="requestRecipeSuggestion()">簡単レシピメモ</button>
                 <button type="button" class="btn btn-outline btn-sm" onclick="openExternalRecipeSearch('cookpad')">クックパッド</button>
                 <button type="button" class="btn btn-outline btn-sm" onclick="openExternalRecipeSearch('google')">Google検索</button>
               </div>
               <div id="expiry-ai-menu-box" style="display:none; margin-top:10px;"></div>
-              <div id="recipe-result-box" style="display:none; margin-top:10px; background:#fff; border:1px solid var(--border); border-radius:6px; padding:10px; font-size:0.86rem; white-space:pre-wrap;"></div>
             </div>
           </div>
           <div class="card" id="expiry-list"></div>
@@ -1520,10 +1547,6 @@
           </div>
 
           <div class="sub-panel" style="margin-bottom:10px;">
-            <label style="display:inline-flex; align-items:center; gap:6px; margin:0 0 6px; cursor:pointer; color:var(--text);">
-              <input type="checkbox" id="adm-enable-expiry-notify" checked style="width:auto;" />
-              賞味期限アラート通知を有効にする
-            </label><br>
             <label style="display:inline-flex; align-items:center; gap:6px; margin:0; cursor:pointer; color:var(--text);">
               <input type="checkbox" id="adm-auto-barcode" checked style="width:auto;" />
               レシート保存時にJANバーコードマスタの商品名・単価を自動最新化する
@@ -1679,20 +1702,11 @@
             <label>Discord Webhook URL（任意）</label>
             <input type="text" id="adm-webhook" placeholder="https://discord.com/api/webhooks/..." />
           </div>
-          <div style="margin-bottom:10px;">
+          <div style="margin-bottom:12px;">
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--text);">
               <input type="checkbox" id="adm-notify-shopping" style="width:auto;" />
               買い物リストへの追加・購入完了時にもDiscordへ通知する
             </label>
-          </div>
-          <div class="grid-2" style="margin-bottom:12px;">
-            <div>
-              <label>賞味期限アラート（何日前から）</label>
-              <input type="number" id="adm-notify-days" min="0" max="30" />
-            </div>
-            <div style="display:flex; align-items:flex-end;">
-              <button type="button" class="btn btn-outline" style="width:100%;" onclick="testDiscordNotify()">期限テスト通知を送信</button>
-            </div>
           </div>
 
           <button type="button" class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">OCR・通知設定を保存</button>
@@ -1744,10 +1758,7 @@
               <input type="checkbox" id="adm-req-auth" style="width:auto;" />
               Webサイトを開いたときにパスワード認証を求める
             </label>
-            <div style="display:flex; gap:6px; margin-bottom:8px;">
-              <input type="password" id="adm-new-app-pw" placeholder="新しいWebログインパスワード（変更時のみ）" />
-              <button type="button" class="btn btn-primary btn-sm" style="white-space:nowrap;" onclick="saveAuthSettings()">認証設定を保存</button>
-            </div>
+            <button type="button" class="btn btn-primary btn-sm" onclick="saveAuthSettings()">認証設定を保存</button>
           </div>
 
           <div class="sub-panel">
@@ -1913,7 +1924,6 @@
       defaultTaxType: '内税',
       expiryWarnDays: 3,
       monthlyBudget: 50000,
-      enableExpiryNotify: true,
       autoUpdateBarcodeOnSave: true,
       ocrEngine: 'transformers',
       ocrMaxSide: 1260,
@@ -2451,6 +2461,8 @@
       updateDatalists();
       renderAll();
     }
+
+    // 商品統計キャッシュを一括構築（B-2）
     function rebuildProductStatsCache() {
       const map = new Map();
       [...receipts].reverse().forEach((r) => {
@@ -2514,6 +2526,20 @@
 
     function getProductStatsMap() {
       return productStatsCache;
+    }
+
+    function renderQuickPresets() {
+      const presets = appSettings.quickPresets || [];
+      const html = presets.length === 0
+        ? '<span style="font-size:0.8rem; color:var(--muted);">定型支出は未登録です（「ユーザー設定」タブから追加できます）</span>'
+        : presets.map((p) => `
+            <button type="button" class="preset-btn" onclick="triggerQuickPreset('${esc(p.id)}')" title="${esc(p.store)} / ${esc(p.paymentMethod)}">
+              <span>${esc(p.label)}</span>
+              <span class="p-price">${yen(p.amount)}</span>
+            </button>`).join('');
+
+      document.getElementById('home-quick-presets').innerHTML = html;
+      document.getElementById('entry-quick-presets').innerHTML = html;
     }
 
     async function triggerQuickPreset(presetId) {
@@ -2798,67 +2824,6 @@
       }
     }
 
-    function getProductStatsMap() {
-      const map = new Map();
-      [...receipts].reverse().forEach((r) => {
-        if (r.isDraft) return;
-        (r.items || []).forEach((it) => {
-          if (!it.name) return;
-          let shelfDays = null;
-          if (r.date && it.expiryDate) {
-            const diff = Math.round((new Date(it.expiryDate + 'T00:00:00') - new Date(r.date + 'T00:00:00')) / 86400000);
-            if (diff >= 0 && diff <= 1000) shelfDays = diff;
-          }
-
-          const price = Number(it.unitPrice) || 0;
-          const prev = map.get(it.name) || {
-            name: it.name,
-            count: 0,
-            sumPrice: 0,
-            minPrice: Infinity,
-            minStore: '',
-            lastPrice: 0,
-            wasteCount: 0,
-            wasteAmount: 0,
-            category: it.category,
-            storage: it.storage,
-            taxMode: it.taxMode,
-            shelfDays: null,
-            storeMins: {}
-          };
-
-          if (price > 0) {
-            prev.count += 1;
-            prev.sumPrice += price;
-            prev.lastPrice = price;
-            if (price <= prev.minPrice) {
-              prev.minPrice = price;
-              prev.minStore = r.store;
-            }
-            if (!prev.storeMins[r.store] || price < prev.storeMins[r.store]) {
-              prev.storeMins[r.store] = price;
-            }
-          }
-          if (it.status === 'wasted') {
-            prev.wasteCount += 1;
-            prev.wasteAmount += calcItemSubtotal(it);
-          }
-          prev.category = it.category || prev.category;
-          prev.storage = it.storage || prev.storage;
-          prev.taxMode = it.taxMode || prev.taxMode;
-          if (shelfDays !== null) prev.shelfDays = shelfDays;
-
-          map.set(it.name, prev);
-        });
-      });
-
-      for (const v of map.values()) {
-        if (v.minPrice === Infinity) v.minPrice = 0;
-        v.avgPrice = v.count > 0 ? Math.round(v.sumPrice / v.count) : 0;
-      }
-      return map;
-    }
-
     function updateDatalists() {
       const stores = [...new Set(receipts.map((r) => r.store).filter(Boolean))];
       document.getElementById('store-list').innerHTML = stores.map((s) => `<option value="${esc(s)}">`).join('');
@@ -2894,7 +2859,6 @@
       activeTabName = name;
       document.querySelectorAll('nav.nav-bar button[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
       document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${name}`));
-      if (name === 'usersettings') renderUserSettingsPanel();
       renderAll();
     }
 
@@ -4339,24 +4303,6 @@
       window.open(url, '_blank', 'noopener');
     }
 
-    async function requestRecipeSuggestion() {
-      const list = getSelectedExpiryIngredients();
-      if (list.length === 0) return showToast('提案に使いたい食材にチェックを入れてください');
-      const box = document.getElementById('recipe-result-box');
-      box.style.display = 'block';
-      box.textContent = '献立を作成中...';
-
-      const res = await apiFetch('/api/ai-menu', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ingredients: list })
-      });
-      const json = await res.json();
-      if (!res.ok) { box.textContent = json.error || '提案に失敗しました'; return; }
-      const menus = json.menus || [];
-      box.textContent = `【${json.source}】\n` + menus.map((m, i) => `${i + 1}. ${m.title}（${m.time}）: ${m.description}`).join('\n\n');
-    }
-
     function renderExpiry() {
       const storageFilter = document.getElementById('e-storage').value;
       const statusFilter = document.getElementById('e-status').value;
@@ -4482,6 +4428,18 @@
       document.getElementById('s-best-hint').innerHTML = '';
     }
 
+    async function changeShoppingQty(id, delta) {
+      const target = shoppingList.find((x) => x.id === id);
+      if (!target) return;
+      const nextQty = Math.max(1, (Number(target.qty) || 1) + delta);
+      if (nextQty === Number(target.qty)) return;
+      await apiFetch(`/api/shopping/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ qty: nextQty })
+      });
+    }
+
     async function toggleShopping(id, checked) {
       await apiFetch(`/api/shopping/${id}`, {
         method: 'PATCH',
@@ -4579,7 +4537,7 @@
           const grp = sortMode === 'category' ? (s.category || 'その他') : (st?.minStore || '店舗履歴なし');
           if (grp !== lastGroup) {
             lastGroup = grp;
-            groupHeader = `<div style="font-size:0.78rem; font-weight:800; color:var(--primary); background:#eff6ff; padding:4px 10px; border-radius:6px; margin:8px 0 4px;">${sortMode === 'category' ? '📂 売り場: ' : '🏪 最安店舗: '}${esc(grp)}</div>`;
+            groupHeader = `<div class="shop-group-header">${sortMode === 'category' ? '📂 売り場: ' : '🏪 最安店舗: '}${esc(grp)}</div>`;
           }
         }
         const bestTag = st && st.minPrice > 0
@@ -4593,13 +4551,20 @@
             <label style="display:flex; align-items:center; gap:10px; margin:0; cursor:pointer; font-size:0.95rem; color:var(--text);">
               <input type="checkbox" style="width:18px; height:18px;" ${s.checked ? 'checked' : ''} onchange="toggleShopping('${s.id}', this.checked)" />
               <span class="${s.checked ? 'checked-text' : ''}">
-                <strong>${esc(s.name)}</strong> ×${s.qty}
+                <strong>${esc(s.name)}</strong>
                 <span class="badge badge-gray">${esc(s.category)}</span>
                 ${bestTag} ${wasteTag}
                 ${s.note ? `<div style="font-size:0.78rem; color:#b45309;">メモ: ${esc(s.note)}</div>` : ''}
               </span>
             </label>
-            <button type="button" class="btn btn-outline btn-sm" onclick="deleteShopping('${s.id}')">削除</button>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <span class="qty-stepper">
+                <button type="button" onclick="changeShoppingQty('${s.id}', -1)" title="数量を減らす">−</button>
+                <span style="font-size:0.82rem; font-weight:700;">×${s.qty}</span>
+                <button type="button" onclick="changeShoppingQty('${s.id}', 1)" title="数量を増やす">＋</button>
+              </span>
+              <button type="button" class="btn btn-outline btn-sm" onclick="deleteShopping('${s.id}')">削除</button>
+            </div>
           </div>`;
       }).join('');
     }
@@ -5030,13 +4995,15 @@
             </div>`).join(''));
     }
 
+    // アクティブタブのみ描画して高速化（B-1 & A-7）
     function renderAll() {
-      renderHome();
-      renderHistory();
-      renderCalendar();
-      renderExpiry();
-      renderShopping();
-      renderStats();
+      if (activeTabName === 'home') renderHome();
+      else if (activeTabName === 'history') renderHistory();
+      else if (activeTabName === 'calendar') renderCalendar();
+      else if (activeTabName === 'expiry') { renderExpiry(); renderStocks(); }
+      else if (activeTabName === 'shopping') renderShopping();
+      else if (activeTabName === 'stats') renderStats();
+      else if (activeTabName === 'usersettings') renderUserSettingsPanel();
     }
 
     function urlBase64ToUint8Array(base64String) {
@@ -5687,7 +5654,6 @@
     function renderAdminForm() {
       if (!adminDraft) return;
       document.getElementById('adm-def-tax').value = adminDraft.defaultTaxType || '内税';
-      document.getElementById('adm-enable-expiry-notify').checked = adminDraft.enableExpiryNotify !== false;
       document.getElementById('adm-auto-barcode').checked = adminDraft.autoUpdateBarcodeOnSave !== false;
 
       const payers = adminDraft.payers || ['自分'];
@@ -5726,7 +5692,6 @@
       document.getElementById('adm-ocr-autorun').checked = Boolean(adminDraft.ocrAutoRun);
       document.getElementById('adm-webhook').value = adminDraft.discordWebhook || '';
       document.getElementById('adm-notify-shopping').checked = Boolean(adminDraft.notifyShopping);
-      document.getElementById('adm-notify-days').value = adminDraft.notifyDays ?? 3;
       document.getElementById('push-status-text').textContent = `サーバー登録済みPush端末数: ${adminDraft.stats?.pushCount ?? 0}台`;
 
       const st = adminDraft.stats || {};
@@ -5803,14 +5768,12 @@
         paymentMethods: adminDraft.paymentMethods,
         defaultPayment: document.getElementById('adm-def-payment').value,
         defaultTaxType: document.getElementById('adm-def-tax').value,
-        enableExpiryNotify: document.getElementById('adm-enable-expiry-notify').checked,
         autoUpdateBarcodeOnSave: document.getElementById('adm-auto-barcode').checked,
         ocrEngine: document.getElementById('adm-ocr-engine').value,
         ocrMaxSide: Number(document.getElementById('adm-ocr-maxside').value) || 1260,
         ocrAutoRun: document.getElementById('adm-ocr-autorun').checked,
         discordWebhook: document.getElementById('adm-webhook').value.trim(),
-        notifyShopping: document.getElementById('adm-notify-shopping').checked,
-        notifyDays: Number(document.getElementById('adm-notify-days').value) || 3
+        notifyShopping: document.getElementById('adm-notify-shopping').checked
       };
 
       const res = await apiFetch('/api/admin/settings', {
@@ -5877,17 +5840,12 @@
 
     async function saveAuthSettings() {
       const requireAppAuth = document.getElementById('adm-req-auth').checked;
-      const newAppPassword = document.getElementById('adm-new-app-pw').value.trim();
-      const payload = { requireAppAuth };
-      if (newAppPassword) payload.newAppPassword = newAppPassword;
-
       const res = await apiFetch('/api/admin/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({ requireAppAuth })
       });
       if (!res.ok) return showToast('認証設定の保存に失敗しました');
-      document.getElementById('adm-new-app-pw').value = '';
       authRequired = requireAppAuth;
       document.getElementById('header-logout-btn').style.display = authRequired ? 'inline-block' : 'none';
       document.getElementById('sidebar-logout-btn').style.display = authRequired ? 'block' : 'none';
@@ -6024,9 +5982,6 @@
       }
     }
 
-    async function importJSON(event) {
-      previewJSONImport(event);
-    }
     async function runServerBackup() {
       const res = await apiFetch('/api/admin/backup', { method: 'POST' });
       const json = await res.json();
@@ -6036,11 +5991,6 @@
       } else {
         showToast('バックアップ失敗');
       }
-    }
-    async function testDiscordNotify() {
-      const res = await apiFetch('/api/admin/notify-test', { method: 'POST' });
-      const json = await res.json();
-      showToast(res.ok ? 'テスト通知（Push / Discord）を送信しました' : (json.error || '送信失敗'));
     }
 
     async function addSampleData() {

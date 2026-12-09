@@ -1,8 +1,18 @@
-const CACHE_NAME = 'receipt-app-v4';
+const CACHE_NAME = 'receipt-app-v5';
 const ASSETS = ['/', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)));
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.allSettled(
+        ASSETS.map((url) =>
+          fetch(url).then((res) => {
+            if (res && res.ok) return cache.put(url, res);
+          })
+        )
+      )
+    )
+  );
   self.skipWaiting();
 });
 

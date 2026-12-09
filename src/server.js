@@ -19,7 +19,6 @@ const PORT = process.env.PORT || 3000;
 const ENV_APP_PASSWORD = (process.env.APP_PIN || '1234').trim();
 const ENV_ADMIN_USERNAME = (process.env.ADMIN_USERNAME || 'admin').trim();
 const ENV_ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || 'admin1234').trim();
-const NOTIFY_CRON = process.env.NOTIFY_CRON || '0 8 * * *';
 const BACKUP_CRON = process.env.BACKUP_CRON || '0 3 * * *';
 
 const MAX_LOGIN_ATTEMPTS = 5;
@@ -252,14 +251,8 @@ ensureColumns('user_settings', [
   ['value_json', "TEXT DEFAULT '{}'"]
 ]);
 
-// 旧カラム settings_json と value_json の同期マイグレーション
+// 旧カラム value_json から settings_json への片方向マイグレーション（A-3）
 try {
-  db.exec(`
-    UPDATE user_settings
-    SET value_json = settings_json
-    WHERE (value_json IS NULL OR value_json = '' OR value_json = '{}')
-      AND settings_json IS NOT NULL AND settings_json != '' AND settings_json != '{}'
-  `);
   db.exec(`
     UPDATE user_settings
     SET settings_json = value_json
@@ -378,7 +371,6 @@ const DEFAULT_USER_PREFS = {
   defaultTaxType: '内税',
   expiryWarnDays: 3,
   monthlyBudget: 50000,
-  enableExpiryNotify: true,
   autoUpdateBarcodeOnSave: true
 };
 
@@ -394,7 +386,6 @@ const DEFAULT_SETTINGS = {
   ocrMaxSide: Number(process.env.OCR_MAX_IMAGE_SIDE || 1260),
   ocrAutoRun: true,
   discordWebhook: (process.env.DISCORD_WEBHOOK_URL || '').trim(),
-  notifyDays: Number(process.env.NOTIFY_DAYS ?? 3),
   notifyShopping: false,
   vapidPublicKey: '',
   vapidPrivateKey: ''
@@ -531,7 +522,6 @@ function sanitizeUserPrefsPayload(body, basePrefs) {
   if (typeof body.defaultTaxType === 'string' && (body.defaultTaxType === '内税' || body.defaultTaxType === '外税')) out.defaultTaxType = body.defaultTaxType;
   if (body.expiryWarnDays !== undefined) out.expiryWarnDays = Math.max(0, Number(body.expiryWarnDays) || 3);
   if (body.monthlyBudget !== undefined) out.monthlyBudget = Math.max(0, Math.round(Number(body.monthlyBudget) || 0));
-  if (typeof body.enableExpiryNotify === 'boolean') out.enableExpiryNotify = body.enableExpiryNotify;
   if (typeof body.autoUpdateBarcodeOnSave === 'boolean') out.autoUpdateBarcodeOnSave = body.autoUpdateBarcodeOnSave;
 
   return basePrefs ? { ...basePrefs, ...out } : out;
@@ -546,7 +536,7 @@ function getUserSettings(userId = 'default') {
 
   const row = db.prepare('SELECT settings_json, value_json FROM user_settings WHERE user_id = ?').get(userId);
   if (!row) return basePrefs;
-  const raw = (row.value_json && row.value_json !== '{}') ? row.value_json : row.settings_json;
+  const raw = (row.settings_json && row.settings_json !== '{}') ? row.settings_json : row.value_json;
   if (!raw) return basePrefs;
   try {
     const parsed = JSON.parse(raw);
@@ -561,13 +551,12 @@ function saveUserSettings(userId, partialBody) {
   const merged = sanitizeUserPrefsPayload(partialBody, current);
   const serialized = JSON.stringify(merged);
   db.prepare(`
-    INSERT INTO user_settings (user_id, settings_json, value_json, updated_at)
-    VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+    INSERT INTO user_settings (user_id, settings_json, updated_at)
+    VALUES (?, ?, CURRENT_TIMESTAMP)
     ON CONFLICT(user_id) DO UPDATE SET
       settings_json = excluded.settings_json,
-      value_json = excluded.value_json,
       updated_at = CURRENT_TIMESTAMP
-  `).run(userId, serialized, serialized);
+  `).run(userId, serialized);
   return merged;
 }
 
@@ -681,12 +670,21 @@ function getAdminToken() {
   return crypto.createHash('sha256').update(`receipt-admin:${adminUser}:${pw}`).digest('hex');
 }
 
+// Cookie デコード例外防止（B-5）
 function parseCookies(req) {
   const header = req.headers.cookie || '';
   const map = {};
   header.split(';').forEach((part) => {
     const idx = part.indexOf('=');
-    if (idx > 0) map[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+    if (idx > 0) {
+      const k = part.slice(0, idx).trim();
+      const rawVal = part.slice(idx + 1).trim();
+      try {
+        map[k] = decodeURIComponent(rawVal);
+      } catch {
+        map[k] = rawVal;
+      }
+    }
   });
   return map;
 }
@@ -976,7 +974,6 @@ app.get('/api/admin/settings', requireAdmin, (req, res) => {
     requireAppAuth: Boolean(s.requireAppAuth),
     adminUsername: String(s.adminUsername || ENV_ADMIN_USERNAME),
     discordWebhook: s.discordWebhook || '',
-    notifyDays: Number(s.notifyDays ?? 3),
     notifyShopping: Boolean(s.notifyShopping),
     backups,
     stats: getStorageStats(),
@@ -1028,7 +1025,6 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
   if (body.ocrMaxSide !== undefined) updates.ocrMaxSide = Math.min(2400, Math.max(480, Number(body.ocrMaxSide) || 1260));
   if (typeof body.ocrAutoRun === 'boolean') updates.ocrAutoRun = body.ocrAutoRun;
   if (typeof body.discordWebhook === 'string') updates.discordWebhook = body.discordWebhook.trim();
-  if (body.notifyDays !== undefined) updates.notifyDays = Math.max(0, Number(body.notifyDays) || 3);
   if (typeof body.notifyShopping === 'boolean') updates.notifyShopping = body.notifyShopping;
 
   if (typeof body.newAdminPassword === 'string' && body.newAdminPassword.trim().length > 0) {
@@ -1465,6 +1461,7 @@ function getAllReceipts(userId = 'default') {
   const receiptRows = db.prepare('SELECT * FROM receipts WHERE user_id = ? ORDER BY date DESC, created_at DESC').all(userId);
   if (receiptRows.length === 0) return [];
 
+  // 対象ユーザーの明細のみ取得（B-3）
   const itemRows = db.prepare(`
     SELECT i.* FROM items i
     INNER JOIN receipts r ON i.receipt_id = r.id
@@ -1934,7 +1931,7 @@ app.delete('/api/shopping', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-// --- バックアップ＆期限通知（Discord + Web Push） ---
+// --- バックアップ（A-2により全体の自動賞味期限通知は廃止） ---
 async function runBackup() {
   const now = new Date();
   const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
@@ -1967,73 +1964,12 @@ app.get('/api/admin/backups/:filename', requireAdmin, (req, res) => {
   res.download(fullPath, safeName);
 });
 
-async function sendExpiryNotification(isTest = false) {
-  const s = getAppSettings();
-  const webhookUrl = (s.discordWebhook || '').trim();
-  const notifyDays = Number(s.notifyDays ?? 3);
-
-  const today = getTodayJST();
-  const limitDate = new Date(today + 'T00:00:00Z');
-  limitDate.setUTCDate(limitDate.getUTCDate() + notifyDays);
-  const limitStr = limitDate.toISOString().slice(0, 10);
-
-  const rows = db.prepare(`
-    SELECT i.name, i.expiry_date, i.storage
-    FROM items i
-    WHERE i.status = 'active' AND i.expiry_date != '' AND i.expiry_date <= ?
-    ORDER BY i.expiry_date ASC
-  `).all(limitStr);
-
-  if (rows.length === 0 && !isTest) return;
-
-  const lines = rows.map((row) => {
-    const diff = Math.round((new Date(row.expiry_date + 'T00:00:00Z') - new Date(today + 'T00:00:00Z')) / 86400000);
-    const label = diff < 0 ? `【${Math.abs(diff)}日超過】` : diff === 0 ? '【今日まで】' : `【あと${diff}日】`;
-    return `• ${label} **${row.name}** (${row.storage}) - 期限: ${row.expiry_date}`;
-  });
-
-  const content = rows.length > 0
-    ? `**賞味期限アラート（${today}）**\n${lines.join('\n')}`
-    : `**テスト通知（${today}）**\n現在、${notifyDays}日以内に期限が切れる食材はありません。`;
-
-  const pushBody = rows.length > 0
-    ? rows.slice(0, 5).map((r) => `${r.name}（${r.expiry_date}）`).join(' / ')
-    : `現在、${notifyDays}日以内に期限が切れる食材はありません。`;
-  await sendWebPushToAll({
-    title: rows.length > 0 ? `賞味期限アラート（${rows.length}件）` : 'テスト通知（レシート＆賞味期限）',
-    body: pushBody,
-    url: '/'
-  });
-
-  if (webhookUrl) {
-    const resp = await fetch(webhookUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content })
-    });
-    if (!resp.ok && isTest) throw new Error(`Discord Webhook送信失敗: HTTP ${resp.status}`);
-  } else if (isTest && db.prepare('SELECT COUNT(*) AS c FROM push_subscriptions').get().c === 0) {
-    throw new Error('Discord Webhook URL と ブラウザPush通知のどちらも未設定です');
-  }
-}
-
-app.post('/api/admin/notify-test', requireAdmin, async (req, res) => {
-  try {
-    await sendExpiryNotification(true);
-    writeAuditLog(req, 'NOTIFY_TEST', 'テスト通知送信');
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
 // 定期スケジュール実行
 cron.schedule('15 0 * * *', () => {
   processRecurringExpenses(false);
   processRecurringIncomes(false);
 });
 if (cron.validate(BACKUP_CRON)) cron.schedule(BACKUP_CRON, () => runBackup().catch(console.error));
-if (cron.validate(NOTIFY_CRON)) cron.schedule(NOTIFY_CRON, () => sendExpiryNotification(false).catch(console.error));
 
 processRecurringExpenses(false);
 processRecurringIncomes(false);
@@ -2053,7 +1989,7 @@ function getLanAddresses() {
 app.listen(PORT, '0.0.0.0', () => {
   const s = getAppSettings();
   console.log('==========================================');
-  console.log('レシート＆賞味期限管理サーバー (ユーザー個別設定対応版) 起動');
+  console.log('レシート＆賞味期限管理サーバー (最適化・ユーザー個別設定対応版) 起動');
   console.log(`ローカルアクセス     : http://localhost:${PORT}`);
   getLanAddresses().forEach((ip) => console.log(`他端末アクセス       : http://${ip}:${PORT}`));
   console.log(`Webログイン認証      : ${s.requireAppAuth ? '有効 (個別アカウント認証)' : '無効'}`);

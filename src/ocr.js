@@ -350,7 +350,7 @@ async function generateMenuCandidates(ingredients = []) {
   return { source: 'スマート献立提案', menus };
 }
 
-// --- AIによる家計診断＆節約アドバイス ---
+// --- AIによる家計診断＆節約アドバイス（未確定レシートを除外: B-4） ---
 async function diagnoseHousehold({ period, mode, receipts = [], incomes = [], settings = {} }) {
   const matchPeriod = (d) => {
     if (!d) return false;
@@ -375,7 +375,8 @@ async function diagnoseHousehold({ period, mode, receipts = [], incomes = [], se
     return Math.max(0, s - (Math.max(0, Number(r.overallDiscount) || 0)));
   };
 
-  const targetReceipts = receipts.filter((r) => matchPeriod(r.date));
+  const confirmedReceipts = receipts.filter((r) => !r.isDraft);
+  const targetReceipts = confirmedReceipts.filter((r) => matchPeriod(r.date));
   const targetIncomes = incomes.filter((i) => matchPeriod(i.date));
 
   const totalIncome = targetIncomes.reduce((s, i) => s + (Number(i.amount) || 0), 0);
@@ -409,7 +410,7 @@ async function diagnoseHousehold({ period, mode, receipts = [], incomes = [], se
     const [y, m] = period.split('-').map(Number);
     const prevD = new Date(y, m - 2, 1);
     const prevYm = `${prevD.getFullYear()}-${String(prevD.getMonth() + 1).padStart(2, '0')}`;
-    const prevSpend = receipts.filter((r) => (r.date || '').startsWith(prevYm)).reduce((s, r) => s + getTot(r), 0);
+    const prevSpend = confirmedReceipts.filter((r) => (r.date || '').startsWith(prevYm)).reduce((s, r) => s + getTot(r), 0);
     if (prevSpend > 0) {
       const diff = totalExpense - prevSpend;
       prevDiffText = `・前月（${prevYm}）比: ${diff >= 0 ? `+¥${diff.toLocaleString()}（増加傾向）` : `-¥${Math.abs(diff).toLocaleString()}（節約達成）`}`;
