@@ -1463,7 +1463,13 @@ function toNullableInt(val) {
 
 function getAllReceipts(userId = 'default') {
   const receiptRows = db.prepare('SELECT * FROM receipts WHERE user_id = ? ORDER BY date DESC, created_at DESC').all(userId);
-  const itemRows = db.prepare('SELECT * FROM items').all();
+  if (receiptRows.length === 0) return [];
+
+  const itemRows = db.prepare(`
+    SELECT i.* FROM items i
+    INNER JOIN receipts r ON i.receipt_id = r.id
+    WHERE r.user_id = ?
+  `).all(userId);
   const byReceipt = new Map();
 
   for (const row of itemRows) {

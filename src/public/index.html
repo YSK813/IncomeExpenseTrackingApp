@@ -1932,6 +1932,7 @@
     let barcodeMasterList = [];
     let stockList = [];
     let goalsList = [];
+    let productStatsCache = new Map();
     let selectedHistoryIds = new Set();
     let pendingImportPayload = null;
     let editingId = null;
@@ -2446,22 +2447,73 @@
       goalsList = gRes.ok ? await gRes.json() : [];
       recurringList = recRes.ok ? await recRes.json() : [];
       recurringIncomeList = rincRes.ok ? await rincRes.json() : [];
+      rebuildProductStatsCache();
       updateDatalists();
       renderAll();
     }
+    function rebuildProductStatsCache() {
+      const map = new Map();
+      [...receipts].reverse().forEach((r) => {
+        if (r.isDraft) return;
+        (r.items || []).forEach((it) => {
+          if (!it.name) return;
+          let shelfDays = null;
+          if (r.date && it.expiryDate) {
+            const diff = Math.round((new Date(it.expiryDate + 'T00:00:00') - new Date(r.date + 'T00:00:00')) / 86400000);
+            if (diff >= 0 && diff <= 1000) shelfDays = diff;
+          }
 
-    function renderQuickPresets() {
-      const presets = appSettings.quickPresets || [];
-      const html = presets.length === 0
-        ? '<span style="font-size:0.8rem; color:var(--muted);">定型支出は未登録です（「ユーザー設定」タブから追加できます）</span>'
-        : presets.map((p) => `
-            <button type="button" class="preset-btn" onclick="triggerQuickPreset('${esc(p.id)}')" title="${esc(p.store)} / ${esc(p.paymentMethod)}">
-              <span>${esc(p.label)}</span>
-              <span class="p-price">${yen(p.amount)}</span>
-            </button>`).join('');
+          const price = Number(it.unitPrice) || 0;
+          const prev = map.get(it.name) || {
+            name: it.name,
+            count: 0,
+            sumPrice: 0,
+            minPrice: Infinity,
+            minStore: '',
+            lastPrice: 0,
+            wasteCount: 0,
+            wasteAmount: 0,
+            category: it.category,
+            storage: it.storage,
+            taxMode: it.taxMode,
+            shelfDays: null,
+            storeMins: {}
+          };
 
-      document.getElementById('home-quick-presets').innerHTML = html;
-      document.getElementById('entry-quick-presets').innerHTML = html;
+          if (price > 0) {
+            prev.count += 1;
+            prev.sumPrice += price;
+            prev.lastPrice = price;
+            if (price <= prev.minPrice) {
+              prev.minPrice = price;
+              prev.minStore = r.store;
+            }
+            if (!prev.storeMins[r.store] || price < prev.storeMins[r.store]) {
+              prev.storeMins[r.store] = price;
+            }
+          }
+          if (it.status === 'wasted') {
+            prev.wasteCount += 1;
+            prev.wasteAmount += calcItemSubtotal(it);
+          }
+          prev.category = it.category || prev.category;
+          prev.storage = it.storage || prev.storage;
+          prev.taxMode = it.taxMode || prev.taxMode;
+          if (shelfDays !== null) prev.shelfDays = shelfDays;
+
+          map.set(it.name, prev);
+        });
+      });
+
+      for (const v of map.values()) {
+        if (v.minPrice === Infinity) v.minPrice = 0;
+        v.avgPrice = v.count > 0 ? Math.round(v.sumPrice / v.count) : 0;
+      }
+      productStatsCache = map;
+    }
+
+    function getProductStatsMap() {
+      return productStatsCache;
     }
 
     async function triggerQuickPreset(presetId) {
@@ -6059,7 +6111,10 @@
     async function resetAllData() {
       if (!(await showConfirmDialog('選択中ユーザーの全レシート・全収入データを削除します。よろしいですか？', '全データ削除', 'すべて削除'))) return;
       const res = await apiFetch('/api/receipts', { method: 'DELETE' });
-      if (res.ok) showToast('全データを削除しました');
+      if (res.ok) {
+        await loadAllData();
+        showToast('全データを削除しました');
+      }
     }
 
     initApp();
