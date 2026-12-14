@@ -380,7 +380,7 @@ ${condLines.length > 0 ? `条件:\n${condLines.join('\n')}\n` : ''}{
         const messages = [{ role: 'user', content: [{ type: 'text', text: prompt }] }];
         const chatText = tfProcessor.apply_chat_template(messages, { add_generation_prompt: true });
         const inputs = await tfProcessor(chatText);
-        const generatedIds = await tfModel.generate({ ...inputs, max_new_tokens: 768, do_sample: false });
+        const generatedIds = await model.generate({ ...inputs, max_new_tokens: 768, do_sample: false });
         const promptLen = inputs.input_ids.dims.at(-1);
         const trimmedIds = generatedIds.slice(null, [promptLen, null]);
         const rawOutput = tfProcessor.batch_decode(trimmedIds, { skip_special_tokens: true })[0] || '';
@@ -486,9 +486,30 @@ async function diagnoseHousehold({ period, mode, receipts = [], incomes = [], se
   const topCat = sortedCats[0];
   const budget = Number(settings?.monthlyBudget) || 0;
 
+  let prevMonthText = '';
+  let prevYearText = '';
+  if (safeMode === 'month' && /^\d{4}-\d{2}$/.test(safePeriod)) {
+    const [y, m] = safePeriod.split('-').map(Number);
+    const prevD = new Date(Date.UTC(y, m - 2, 1));
+    const prevYm = `${prevD.getUTCFullYear()}-${String(prevD.getUTCMonth() + 1).padStart(2, '0')}`;
+    const prevSpend = confirmedReceipts.filter((r) => (r.date || '').startsWith(prevYm)).reduce((s, r) => s + getTot(r), 0);
+    if (prevSpend > 0) {
+      const diff = totalExpense - prevSpend;
+      prevMonthText = `・前月（${prevYm}）比: ${diff >= 0 ? `+¥${diff.toLocaleString()}（増加）` : `-¥${Math.abs(diff).toLocaleString()}（減少）`}`;
+    }
+    const prevYearYm = `${y - 1}-${String(m).padStart(2, '0')}`;
+    const prevYearSpend = confirmedReceipts.filter((r) => (r.date || '').startsWith(prevYearYm)).reduce((s, r) => s + getTot(r), 0);
+    if (prevYearSpend > 0) {
+      const yDiff = totalExpense - prevYearSpend;
+      prevYearText = `・前年同月（${prevYearYm}）比: ${yDiff >= 0 ? `+¥${yDiff.toLocaleString()}` : `-¥${Math.abs(yDiff).toLocaleString()}`}`;
+    }
+  }
+
   const lines = [
     `【${safeMode === 'all' ? '全期間' : safeMode === 'year' ? `${safePeriod}年` : safePeriod} 家計診断サマリー】`,
     `・総収入: ¥${totalIncome.toLocaleString()} ／ 総支出: ¥${totalExpense.toLocaleString()}（収支差額: ${balance >= 0 ? '+' : ''}¥${balance.toLocaleString()}）`,
+    prevMonthText,
+    prevYearText,
     safeMode === 'month' && budget > 0
       ? `・月間予算（¥${budget.toLocaleString()}）に対して: ${totalExpense <= budget ? `残り ¥${(budget - totalExpense).toLocaleString()} の黒字ペースです。` : `¥${(totalExpense - budget).toLocaleString()} 予算を超過しています。`}`
       : '',

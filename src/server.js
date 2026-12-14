@@ -86,6 +86,7 @@ db.exec(`
     payment_method TEXT DEFAULT '現金',
     overall_discount INTEGER DEFAULT 0,
     overall_discount_reason TEXT DEFAULT '',
+    reward_points INTEGER DEFAULT 0,
     tax_type TEXT DEFAULT '内税',
     tax8_base INTEGER,
     tax8_amount INTEGER,
@@ -138,6 +139,8 @@ db.exec(`
     name TEXT NOT NULL,
     note TEXT DEFAULT '',
     target_price INTEGER,
+    priority TEXT DEFAULT 'normal',
+    planned_date TEXT DEFAULT '',
     category TEXT DEFAULT 'その他',
     storage TEXT DEFAULT '冷蔵',
     qty INTEGER DEFAULT 1,
@@ -291,6 +294,7 @@ ensureColumns('receipts', [
   ['payment_method', "TEXT DEFAULT '現金'"],
   ['overall_discount', 'INTEGER DEFAULT 0'],
   ['overall_discount_reason', "TEXT DEFAULT ''"],
+  ['reward_points', 'INTEGER DEFAULT 0'],
   ['tax_type', "TEXT DEFAULT '内税'"],
   ['tax8_base', 'INTEGER'],
   ['tax8_amount', 'INTEGER'],
@@ -312,7 +316,9 @@ ensureColumns('shopping_list', [
   ['user_id', "TEXT DEFAULT 'default'"],
   ['jan_code', "TEXT DEFAULT ''"],
   ['note', "TEXT DEFAULT ''"],
-  ['target_price', 'INTEGER']
+  ['target_price', 'INTEGER'],
+  ['priority', "TEXT DEFAULT 'normal'"],
+  ['planned_date', "TEXT DEFAULT ''"]
 ]);
 ensureColumns('incomes', [['user_id', "TEXT DEFAULT 'default'"]]);
 ensureColumns('stock_items', [['user_id', "TEXT DEFAULT 'default'"]]);
@@ -719,6 +725,13 @@ function findUserByAccountName(accountInput) {
   return getUsersList().find((u) => u.name.toLowerCase() === target || u.id.toLowerCase() === target) || null;
 }
 
+function verifyAdminReauth(req) {
+  const reauthPw = String(req.body?.adminPassword || '');
+  if (!reauthPw) return false;
+  const s = getAppSettings();
+  return verifyPassword(reauthPw, String(s.adminPassword || ENV_ADMIN_PASSWORD));
+}
+
 function sanitizeUserPrefsPayload(body, basePrefs) {
   const out = {};
   if (typeof body.avatarIcon === 'string' && body.avatarIcon.trim()) out.avatarIcon = body.avatarIcon.trim().slice(0, 8);
@@ -985,7 +998,7 @@ app.get('/uploads/:filename', requireAuth, (req, res) => {
 
 app.get('/api/health', (req, res) => { res.json({ ok: true }); });
 
-// --- 認証 API ---
+// --- 認証・マイログイン履歴 API ---
 app.get('/api/auth/status', (req, res) => {
   const s = getAppSettings(), users = getUsersList(), cookies = parseCookies(req);
   const currentUser = users.find((u) => u.id === (cookies.rm_user || 'default')) || users[0];
@@ -999,6 +1012,19 @@ app.get('/api/auth/status', (req, res) => {
     minPasswordLength: MIN_PASSWORD_LENGTH,
     weakCredentialsWarning: hasWeakDefaultCredentials()
   });
+});
+
+app.get('/api/user/login-history', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  const user = getUsersList().find((u) => u.id === userId);
+  const needle1 = user ? `(${user.id})` : `(${userId})`;
+  const needle2 = user && user.name ? `「${user.name}」` : '';
+  const rows = db.prepare("SELECT id, timestamp, ip, action, detail FROM audit_logs WHERE action IN ('LOGIN_SUCCESS', 'LOGIN_FAIL', 'LOGOUT') ORDER BY id DESC LIMIT 200").all();
+  const filtered = rows.filter((r) => {
+    const d = String(r.detail || '');
+    return d.includes(needle1) || (needle2 && d.includes(needle2));
+  }).slice(0, 30);
+  res.json(filtered);
 });
 
 app.post('/api/auth/login', authLimiter, (req, res) => {
@@ -1031,7 +1057,9 @@ app.post('/api/auth/login', authLimiter, (req, res) => {
 });
 
 app.post('/api/auth/logout', (req, res) => {
-  writeAuditLog(req, 'LOGOUT', 'ログアウト実行');
+  const userId = resolveUserId(req);
+  const user = getUsersList().find((u) => u.id === userId);
+  writeAuditLog(req, 'LOGOUT', `アカウント「${user ? user.name : userId}」(${userId}) ログアウト実行`);
   res.setHeader('Set-Cookie', [
     buildCookie(req, 'rm_auth', '', 0, true),
     buildCookie(req, 'rm_admin', '', 0, true),
@@ -1088,8 +1116,10 @@ app.post('/api/admin/logout', (req, res) => {
 });
 
 app.post('/api/admin/revoke-sessions', requireAdmin, (req, res) => {
+  if (!verifyAdminReauth(req)) return res.status(401).json({ error: '再認証用の管理パスワードが正しくありません' });
+  const reason = cleanStr(req.body?.reason, 120);
   revokeAllUserSessions();
-  writeAuditLog(req, 'REVOKE_ALL_SESSIONS', '全ユーザーの既存セッションを強制無効化しました');
+  writeAuditLog(req, 'REVOKE_ALL_SESSIONS', `全ユーザーの既存セッションを強制無効化${reason ? `（理由: ${reason}）` : ''}`);
   res.json({ ok: true });
 });
 
@@ -1612,7 +1642,7 @@ function processRecurringExpenses(forceNow = false, targetUserId = null) {
       id: `r_auto_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       userId: r.user_id || 'default', date: `${ym}-${String(targetDay).padStart(2, '0')}`,
       store: r.store || r.title, payer: r.payer || '自分', paymentMethod: r.payment_method || 'クレジットカード',
-      overallDiscount: 0, overallDiscountReason: '', taxType: '内税', manualTotal: r.amount,
+      overallDiscount: 0, overallDiscountReason: '', rewardPoints: 0, taxType: '内税', manualTotal: r.amount,
       memo: '【固定費自動計上】', imagePath: '', isDraft: false,
       items: [{ name: r.title, unitPrice: r.amount, qty: 1, remainingQty: 0, taxMode: 'inc', discountVal: 0, discountType: 'yen', category: r.category || '固定費・サブスク', storage: '常温', expiryDate: '', status: 'consumed' }]
     });
@@ -1736,6 +1766,7 @@ function getAllReceipts(userId = 'default') {
     id: r.id, userId: r.user_id || 'default', date: r.date, store: r.store,
     payer: r.payer || '自分', paymentMethod: r.payment_method || '現金',
     overallDiscount: Number(r.overall_discount) || 0, overallDiscountReason: r.overall_discount_reason || '',
+    rewardPoints: Number(r.reward_points) || 0,
     taxType: r.tax_type || '内税', tax8Base: r.tax8_base ?? '', tax8Amount: r.tax8_amount ?? '',
     tax10Base: r.tax10_base ?? '', tax10Amount: r.tax10_amount ?? '',
     manualTotal: r.manual_total === null ? '' : r.manual_total,
@@ -1826,11 +1857,12 @@ const insertReceiptTx = db.transaction((receipt) => {
   const imgClean = sanitizeImagePathForUser(receipt.imagePath, userId);
 
   db.prepare(`
-    INSERT INTO receipts (id, user_id, date, store, payer, payment_method, overall_discount, overall_discount_reason, tax_type, tax8_base, tax8_amount, tax10_base, tax10_amount, manual_total, memo, image_path, is_draft)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO receipts (id, user_id, date, store, payer, payment_method, overall_discount, overall_discount_reason, reward_points, tax_type, tax8_base, tax8_amount, tax10_base, tax10_amount, manual_total, memo, image_path, is_draft)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     receipt.id, userId, dateClean, cleanStr(receipt.store, 80), cleanStr(receipt.payer, 30) || '自分', safePay,
     clampInt(receipt.overallDiscount, 0, 100000000, 0), cleanStr(receipt.overallDiscountReason, 100),
+    clampInt(receipt.rewardPoints, 0, 10000000, 0),
     receipt.taxType === '外税' ? '外税' : '内税', toNullableInt(receipt.tax8Base), toNullableInt(receipt.tax8Amount),
     toNullableInt(receipt.tax10Base), toNullableInt(receipt.tax10Amount), toNullableInt(receipt.manualTotal),
     cleanStr(receipt.memo, 300), imgClean, receipt.isDraft ? 1 : 0
@@ -1847,12 +1879,13 @@ const updateReceiptTx = db.transaction((id, receipt, userId = 'default') => {
   const imgClean = sanitizeImagePathForUser(receipt.imagePath, userId);
 
   db.prepare(`
-    UPDATE receipts SET date = ?, store = ?, payer = ?, payment_method = ?, overall_discount = ?, overall_discount_reason = ?,
+    UPDATE receipts SET date = ?, store = ?, payer = ?, payment_method = ?, overall_discount = ?, overall_discount_reason = ?, reward_points = ?,
       tax_type = ?, tax8_base = ?, tax8_amount = ?, tax10_base = ?, tax10_amount = ?, manual_total = ?, memo = ?, image_path = ?, is_draft = ?
     WHERE id = ? AND user_id = ?
   `).run(
     dateClean, cleanStr(receipt.store, 80), cleanStr(receipt.payer, 30) || '自分', safePay,
     clampInt(receipt.overallDiscount, 0, 100000000, 0), cleanStr(receipt.overallDiscountReason, 100),
+    clampInt(receipt.rewardPoints, 0, 10000000, 0),
     receipt.taxType === '外税' ? '外税' : '内税', toNullableInt(receipt.tax8Base), toNullableInt(receipt.tax8Amount),
     toNullableInt(receipt.tax10Base), toNullableInt(receipt.tax10Amount), toNullableInt(receipt.manualTotal),
     cleanStr(receipt.memo, 300), imgClean, receipt.isDraft ? 1 : 0, id, userId
@@ -1929,7 +1962,7 @@ app.post('/api/ai-diagnose', requireAuth, heavyAiLimiter, async (req, res) => {
   } catch (err) { console.error('[AI Diagnose Error]', err.message); res.status(500).json({ error: err.message || 'AI家計診断に失敗しました' }); }
 });
 
-// --- レシート API ---
+// --- レシート・棚卸しアーカイブ API ---
 app.get('/api/receipts', requireAuth, (req, res) => { res.json(getAllReceipts(resolveUserId(req))); });
 
 app.post('/api/receipts', requireAuth, (req, res) => {
@@ -1961,6 +1994,18 @@ app.delete('/api/receipts/:id', requireAuth, (req, res) => {
   if (existing?.image_path) deleteImageFileIfUnused(existing.image_path);
   if (existing) writeAuditLog(req, 'RECEIPT_DELETE', `[${userId}] ${existing.date} ${existing.store}`);
   broadcastUpdate('receipts', userId); res.json({ ok: true });
+});
+
+app.post('/api/items/archive-finished', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  const info = db.prepare(`
+    DELETE FROM items
+    WHERE status IN ('consumed', 'wasted')
+      AND receipt_id IN (SELECT id FROM receipts WHERE user_id = ?)
+  `).run(userId);
+  writeAuditLog(req, 'ITEMS_ARCHIVE_CLEANUP', `[${userId}] 消費済・廃棄済の期限管理明細 ${info.changes}件を整理`);
+  broadcastUpdate('receipts', userId);
+  res.json({ ok: true, deleted: info.changes });
 });
 
 app.patch('/api/receipts/:receiptId/items/:itemId', requireAuth, (req, res) => {
@@ -2072,30 +2117,34 @@ app.post('/api/import', requireAdmin, (req, res) => {
 });
 
 app.delete('/api/receipts', requireAdmin, (req, res) => {
+  if (!verifyAdminReauth(req)) return res.status(401).json({ error: '再認証用の管理パスワードが正しくありません' });
   const userId = resolveUserId(req);
+  const reason = cleanStr(req.body?.reason, 120);
   const imgs = db.prepare("SELECT image_path FROM receipts WHERE user_id = ? AND image_path != ''").all(userId);
   db.prepare('DELETE FROM receipts WHERE user_id = ?').run(userId);
   db.prepare('DELETE FROM incomes WHERE user_id = ?').run(userId);
   for (const r of imgs) deleteImageFileIfUnused(r.image_path);
-  writeAuditLog(req, 'DATA_RESET_ALL', `[${userId}] 対象ユーザーの全レシート・全収入データを削除`);
+  writeAuditLog(req, 'DATA_RESET_ALL', `[${userId}] 全レシート・全収入データを削除${reason ? `（理由: ${reason}）` : ''}`);
   broadcastUpdate('all', userId); res.json({ ok: true });
 });
 
 // --- 買い物リスト API ---
 app.get('/api/shopping', requireAuth, (req, res) => {
   const userId = resolveUserId(req);
-  res.json(db.prepare('SELECT * FROM shopping_list WHERE user_id = ? ORDER BY checked ASC, created_at DESC').all(userId).map((r) => ({ ...r, checked: Boolean(r.checked) })));
+  res.json(db.prepare('SELECT * FROM shopping_list WHERE user_id = ? ORDER BY checked ASC, CASE priority WHEN \'high\' THEN 1 WHEN \'normal\' THEN 2 ELSE 3 END, created_at DESC').all(userId).map((r) => ({ ...r, checked: Boolean(r.checked) })));
 });
 
 app.post('/api/shopping', requireAuth, (req, res) => {
   const userId = resolveUserId(req);
-  const { janCode = '', name, note = '', targetPrice = null, category = 'その他', storage = '冷蔵', qty = 1 } = req.body || {};
+  const { janCode = '', name, note = '', targetPrice = null, priority = 'normal', plannedDate = '', category = 'その他', storage = '冷蔵', qty = 1 } = req.body || {};
   const cleanName = cleanStr(name, 80);
   if (!cleanName) return res.status(400).json({ error: '商品名を入力してください' });
   const id = `s_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
   const tp = targetPrice === '' || targetPrice === null || targetPrice === undefined || isNaN(Number(targetPrice)) ? null : clampInt(targetPrice, 0, 10000000, 0);
-  db.prepare('INSERT INTO shopping_list (id, user_id, jan_code, name, note, target_price, category, storage, qty, checked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)')
-    .run(id, userId, cleanStr(janCode, 32), cleanName, cleanStr(note, 150), tp, cleanStr(category, 30) || 'その他', cleanStr(storage, 20) || '冷蔵', clampInt(qty, 1, 9999, 1));
+  const prio = ['high', 'normal', 'low'].includes(priority) ? priority : 'normal';
+  const pDate = plannedDate && isValidDateStr(plannedDate) ? plannedDate : '';
+  db.prepare('INSERT INTO shopping_list (id, user_id, jan_code, name, note, target_price, priority, planned_date, category, storage, qty, checked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)')
+    .run(id, userId, cleanStr(janCode, 32), cleanName, cleanStr(note, 150), tp, prio, pDate, cleanStr(category, 30) || 'その他', cleanStr(storage, 20) || '冷蔵', clampInt(qty, 1, 9999, 1));
   broadcastUpdate('shopping', userId); res.status(201).json({ id });
 });
 
@@ -2119,7 +2168,7 @@ app.delete('/api/shopping', requireAuth, (req, res) => {
   broadcastUpdate('shopping', userId); res.json({ ok: true });
 });
 
-// --- フルバックアップ・復号検証・リストア ---
+// --- フルバックアップ・自動検証・復号検証・リストア ---
 function encryptBufferAesGcm(plainBuf, passphrase) {
   const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12), key = crypto.scryptSync(passphrase, salt, 32);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
@@ -2199,14 +2248,21 @@ async function runBackup() {
   const outPath = path.join(BACKUP_DIR, finalName);
   fs.writeFileSync(outPath, finalBuf); hardenFilePermissions(outPath);
 
+  const verified = inspectBackupFile(finalName, BACKUP_ENCRYPT_KEY);
+  if (verified.stageDbPath) { try { fs.unlinkSync(verified.stageDbPath); } catch {} }
+  if (verified.error) {
+    try { fs.unlinkSync(outPath); } catch {}
+    throw new Error(`作成したバックアップの自動検証に失敗しました: ${verified.error}`);
+  }
+
   const files = fs.readdirSync(BACKUP_DIR).filter((f) => !f.startsWith('.tmp_') && (f.endsWith('.db') || f.endsWith('.enc') || f.endsWith('.rmbak'))).sort().reverse();
   files.slice(BACKUP_MAX_FILES).forEach((f) => { try { fs.unlinkSync(path.join(BACKUP_DIR, f)); } catch {} });
   return finalName;
 }
 
 app.post('/api/admin/backup', requireAdmin, async (req, res) => {
-  try { const filename = await runBackup(); writeAuditLog(req, 'BACKUP_CREATE', filename); res.json({ ok: true, filename }); }
-  catch (err) { console.error('[Backup Error]', err.message); res.status(500).json({ error: 'バックアップに失敗しました' }); }
+  try { const filename = await runBackup(); writeAuditLog(req, 'BACKUP_CREATE', `${filename} (自動検証OK)`); res.json({ ok: true, filename, verified: true }); }
+  catch (err) { console.error('[Backup Error]', err.message); res.status(500).json({ error: err.message || 'バックアップに失敗しました' }); }
 });
 
 app.get('/api/admin/backups/:filename', requireAdmin, (req, res) => {
@@ -2226,11 +2282,13 @@ app.post('/api/admin/backups/verify', requireAdmin, (req, res) => {
 });
 
 app.post('/api/admin/restore', requireAdmin, async (req, res) => {
+  if (!verifyAdminReauth(req)) return res.status(401).json({ error: '再認証用の管理パスワードが正しくありません' });
   const info = inspectBackupFile(req.body?.filename, req.body?.passphrase);
   if (info.error) {
     if (info.stageDbPath) { try { fs.unlinkSync(info.stageDbPath); } catch {} }
     return res.status(400).json({ error: info.error });
   }
+  const reason = cleanStr(req.body?.reason, 120);
   try {
     const buf = decryptBufferAesGcm(fs.readFileSync(path.join(BACKUP_DIR, info.filename)), String(req.body?.passphrase || BACKUP_ENCRYPT_KEY || '').trim());
     if (buf.subarray(0, 8).toString('ascii') === 'RMBKARC1') {
@@ -2248,7 +2306,7 @@ app.post('/api/admin/restore', requireAdmin, async (req, res) => {
     liveRestore.close();
     try { fs.unlinkSync(info.stageDbPath); } catch {}
     ['', '-wal', '-shm'].forEach((suffix) => { const p = `${DB_PATH}${suffix}`; if (fs.existsSync(p)) hardenFilePermissions(p); });
-    writeAuditLog(req, 'BACKUP_RESTORE', `ファイル=${info.filename}`);
+    writeAuditLog(req, 'BACKUP_RESTORE', `ファイル=${info.filename}${reason ? `（理由: ${reason}）` : ''}`);
     broadcastUpdate('all');
     res.json({ ok: true, message: 'バックアップからDBと画像を復元しました。' });
   } catch (err) {
