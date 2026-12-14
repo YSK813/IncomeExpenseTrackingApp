@@ -1,4 +1,4 @@
-const CACHE_NAME = 'receipt-app-v10';
+const CACHE_NAME = 'receipt-app-v11';
 const ASSETS = ['/', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -40,5 +40,15 @@ self.addEventListener('fetch', (event) => {
         return res;
       })
       .catch(() => caches.match(event.request))
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      if (clientList.length > 0) return clientList[0].focus();
+      if (clients.openWindow) return clients.openWindow('/');
+    })
   );
 });

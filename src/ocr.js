@@ -17,6 +17,8 @@ const TESSDATA_CACHE_DIR = path.resolve(__dirname, 'tessdata');
 let tfProcessor = null;
 let tfModel = null;
 let tfLoadedKey = null;
+let tfLoadingPromise = null;
+let lastLoadError = '';
 let inferenceQueue = Promise.resolve();
 
 function enqueueInference(taskFn) {
@@ -42,7 +44,7 @@ function clampAmount(val, min = 0, max = 100000000, fallback = 0) {
   return Math.min(max, Math.max(min, n));
 }
 
-async function getTransformersEngine() {
+function resolveModelConfig() {
   const allowedModelPrefixes = ['onnx-community/', 'Xenova/'];
   const rawModelId = safeCleanText(process.env.LOCAL_ONNX_MODEL || 'onnx-community/Qwen2.5-VL-3B-Instruct-ONNX', 120);
   const modelId = allowedModelPrefixes.some((p) => rawModelId.startsWith(p))
@@ -50,30 +52,82 @@ async function getTransformersEngine() {
     : 'onnx-community/Qwen2.5-VL-3B-Instruct-ONNX';
   const rawDevice = safeCleanText(process.env.LOCAL_ONNX_DEVICE || 'cpu', 20);
   const device = ['cpu', 'webgpu', 'cuda', 'dml'].includes(rawDevice) ? rawDevice : 'cpu';
-  const cacheKey = `${modelId}::${device}`;
+  return { modelId, device, cacheKey: `${modelId}::${device}` };
+}
 
+function getDirSizeMB(dirPath) {
+  if (!fs.existsSync(dirPath)) return 0;
+  let total = 0;
+  const walk = (p) => {
+    for (const entry of fs.readdirSync(p, { withFileTypes: true })) {
+      const full = path.join(p, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) {
+        try { total += fs.statSync(full).size; } catch {}
+      }
+    }
+  };
+  walk(dirPath);
+  return Number((total / (1024 * 1024)).toFixed(1));
+}
+
+function getOcrEngineStatus() {
+  const { modelId, device, cacheKey } = resolveModelConfig();
+  return {
+    modelId,
+    device,
+    transformersLoaded: Boolean(tfModel && tfProcessor && tfLoadedKey === cacheKey),
+    transformersLoading: Boolean(tfLoadingPromise),
+    tesseractLoaded: Boolean(tesseractWorker),
+    modelsCacheMB: getDirSizeMB(MODELS_CACHE_DIR),
+    tessdataCacheMB: getDirSizeMB(TESSDATA_CACHE_DIR),
+    lastError: lastLoadError
+  };
+}
+
+async function getTransformersEngine() {
+  const { modelId, device, cacheKey } = resolveModelConfig();
   if (tfModel && tfProcessor && tfLoadedKey === cacheKey) {
     return { processor: tfProcessor, model: tfModel, modelId };
   }
+  if (tfLoadingPromise) return tfLoadingPromise;
 
-  fs.mkdirSync(MODELS_CACHE_DIR, { recursive: true });
-  console.log(`[OCR] ローカルモデルをメモリにロード中... (${modelId} / device=${device})`);
-  const { AutoProcessor, AutoModelForImageTextToText, env } = await import('@huggingface/transformers');
-  env.cacheDir = MODELS_CACHE_DIR;
-
-  tfProcessor = await AutoProcessor.from_pretrained(modelId);
-  tfModel = await AutoModelForImageTextToText.from_pretrained(modelId, {
-    device,
-    dtype: {
-      embed_tokens: 'q4',
-      vision_encoder: 'q4',
-      decoder_model_merged: 'q4'
+  tfLoadingPromise = (async () => {
+    try {
+      lastLoadError = '';
+      fs.mkdirSync(MODELS_CACHE_DIR, { recursive: true });
+      const { AutoProcessor, AutoModelForImageTextToText, env } = await import('@huggingface/transformers');
+      env.cacheDir = MODELS_CACHE_DIR;
+      const proc = await AutoProcessor.from_pretrained(modelId);
+      const mdl = await AutoModelForImageTextToText.from_pretrained(modelId, {
+        device,
+        dtype: { embed_tokens: 'q4', vision_encoder: 'q4', decoder_model_merged: 'q4' }
+      });
+      tfProcessor = proc;
+      tfModel = mdl;
+      tfLoadedKey = cacheKey;
+      return { processor: tfProcessor, model: tfModel, modelId };
+    } catch (err) {
+      lastLoadError = err.message || String(err);
+      throw err;
+    } finally {
+      tfLoadingPromise = null;
     }
-  });
-  tfLoadedKey = cacheKey;
-  console.log('[OCR] ローカルモデルのロード完了');
+  })();
 
-  return { processor: tfProcessor, model: tfModel, modelId };
+  return tfLoadingPromise;
+}
+
+async function preloadOcrEngine(engine = 'transformers') {
+  if (engine === 'tesseract') {
+    if (!tesseractWorker) {
+      fs.mkdirSync(TESSDATA_CACHE_DIR, { recursive: true });
+      tesseractWorker = await createWorker(['eng', 'jpn'], 1, { cachePath: TESSDATA_CACHE_DIR });
+    }
+    return getOcrEngineStatus();
+  }
+  await getTransformersEngine();
+  return getOcrEngineStatus();
 }
 
 function normalizeParsedData(parsed, engineName, rawText = '', activeCategories = CATEGORIES, activePayments = PAYMENT_METHODS) {
@@ -93,7 +147,7 @@ function normalizeParsedData(parsed, engineName, rawText = '', activeCategories 
     .filter((it) => it && typeof it === 'object')
     .map((it) => ({
       name: safeCleanText(it.name, 100),
-      unitPrice: clampAmount(it.unitPrice, 0, 10000000, 0),
+      unitPrice: clampAmount(it.unitPrice, -10000000, 10000000, 0),
       qty: clampAmount(it.qty, 1, 9999, 1),
       taxMode: ['inc', 'ex8', 'ex10'].includes(it.taxMode) ? it.taxMode : 'inc',
       discountVal: clampAmount(it.discountVal, 0, 10000000, 0),
@@ -124,7 +178,6 @@ function normalizeParsedData(parsed, engineName, rawText = '', activeCategories 
 async function runTransformersInference(filePath, options = {}) {
   const { RawImage } = await import('@huggingface/transformers');
   const { processor, model, modelId } = await getTransformersEngine();
-
   const activeCategories = Array.isArray(options.categories) && options.categories.length > 0 ? options.categories : CATEGORIES;
   const activePayments = Array.isArray(options.paymentMethods) && options.paymentMethods.length > 0 ? options.paymentMethods : PAYMENT_METHODS;
 
@@ -132,13 +185,11 @@ async function runTransformersInference(filePath, options = {}) {
   const maxSide = clampAmount(options.maxSide || process.env.OCR_MAX_IMAGE_SIDE || 1260, 480, 2400, 1260);
   let targetW = image.width;
   let targetH = image.height;
-
   if (targetW > maxSide || targetH > maxSide) {
     const scale = maxSide / Math.max(targetW, targetH);
     targetW *= scale;
     targetH *= scale;
   }
-
   const alignedW = Math.max(28, Math.round(targetW / 28) * 28);
   const alignedH = Math.max(28, Math.round(targetH / 28) * 28);
   if (image.width !== alignedW || image.height !== alignedH) {
@@ -161,7 +212,7 @@ async function runTransformersInference(filePath, options = {}) {
   "items": [
     {
       "name": "商品名",
-      "unitPrice": 単価の整数,
+      "unitPrice": 単価の整数（返品・返金行ならマイナス整数も可）,
       "qty": 数量の整数,
       "taxMode": "inc" または "ex8" または "ex10",
       "discountVal": 個別商品の値引き額（整数、なければ0）,
@@ -170,26 +221,17 @@ async function runTransformersInference(filePath, options = {}) {
       "storage": "冷蔵" または "冷凍" または "常温"
     }
   ]
-}
-ルール:
-- 小計・合計・消費税・お預り・お釣り行は items から除外する。
-- 個別商品の直下にある値引きは、その商品の discountVal に含める。
-- レシート全体の小計後に引かれている割引（全体割引・クーポン・会員割引等）は overallDiscount と overallDiscountReason に記載する。
-- レシート下部の「8%対象」「内消費税8%」「外税8%」「10%対象」などを読み取り、taxType・tax8Base・tax8Amount・tax10Base・tax10Amount に反映する。`;
+}`;
 
   const messages = [{ role: 'user', content: [{ type: 'image' }, { type: 'text', text: prompt }] }];
   const chatText = processor.apply_chat_template(messages, { add_generation_prompt: true });
   const inputs = await processor(chatText, [image]);
   const generatedIds = await model.generate({ ...inputs, max_new_tokens: 1280, do_sample: false });
-
   const promptLen = inputs.input_ids.dims.at(-1);
   const trimmedIds = generatedIds.slice(null, [promptLen, null]);
   const rawOutput = processor.batch_decode(trimmedIds, { skip_special_tokens: true })[0] || '';
-
   const match = rawOutput.match(/\{[\s\S]*\}/);
-  if (!match) {
-    throw new Error('モデル出力からJSONを抽出できませんでした');
-  }
+  if (!match) throw new Error('モデル出力からJSONを抽出できませんでした');
   const parsed = JSON.parse(match[0]);
   return normalizeParsedData(parsed, `transformers.js (${modelId})`, rawOutput, activeCategories, activePayments);
 }
@@ -214,10 +256,7 @@ async function parseWithTesseract(filePath, options = {}) {
     const m = line.match(/(20\d{2})\s*[\/\-年.]\s*(\d{1,2})\s*[\/\-月.]\s*(\d{1,2})/);
     if (m) {
       const candidate = `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
-      if (isValidCalendarDate(candidate)) {
-        date = candidate;
-        break;
-      }
+      if (isValidCalendarDate(candidate)) { date = candidate; break; }
     }
   }
 
@@ -234,11 +273,8 @@ async function parseWithTesseract(filePath, options = {}) {
   else if (/Suica|PASMO|ICOCA|iD|QUICPay|WAON|nanaco|楽天Edy/i.test(rawText)) paymentMethod = '電子マネー・交通系IC';
 
   const taxType = /外税|税別/.test(rawText) && !/内税/.test(rawText) ? '外税' : '内税';
-
   let tax8Base = null, tax8Amount = null, tax10Base = null, tax10Amount = null;
-  let overallDiscount = 0;
-  let overallDiscountReason = '';
-  let total = null;
+  let overallDiscount = 0, overallDiscountReason = '', total = null;
   const items = [];
 
   for (const line of lines) {
@@ -246,7 +282,6 @@ async function parseWithTesseract(filePath, options = {}) {
     if (m8) tax8Base = Number(m8[1].replace(/,/g, ''));
     const t8 = line.match(/(?:内|外)?(?:消費税|税)[^\d]*8%[^\d]*([0-9,]+)/) || line.match(/8%[^\d]*(?:内|外)?(?:消費税|税)[^\d]*([0-9,]+)/);
     if (t8) tax8Amount = Number(t8[1].replace(/,/g, ''));
-
     const m10 = line.match(/10%\s*(?:対象|課税)[^\d]*([0-9,]+)/);
     if (m10) tax10Base = Number(m10[1].replace(/,/g, ''));
     const t10 = line.match(/(?:内|外)?(?:消費税|税)[^\d]*10%[^\d]*([0-9,]+)/) || line.match(/10%[^\d]*(?:内|外)?(?:消費税|税)[^\d]*([0-9,]+)/);
@@ -269,20 +304,15 @@ async function parseWithTesseract(filePath, options = {}) {
     }
 
     if (/(小計|合計|お買上|お預り|お釣|消費税|内税|外税|対象|ポイント)/.test(line)) continue;
-    const m = line.match(/^(.+?)\s+[¥\\￥]?\s*([0-9,]{2,6})\s*(円|[*※軽外内])?$/);
+    const m = line.match(/^(.+?)\s+([-−▲]?[¥\\￥]?\s*[0-9,]{2,6})\s*(円|[*※軽外内])?$/);
     if (!m) continue;
     const name = m[1].replace(/^[*※軽\s]+/, '').trim();
-    const price = Number(m[2].replace(/,/g, ''));
-    if (name && price > 0 && price <= 200000 && !/^\d+$/.test(name)) {
+    const price = Number(m[2].replace(/[−▲¥\\￥,\s]/g, (ch) => (ch === '−' || ch === '▲' ? '-' : '')));
+    if (name && price !== 0 && Math.abs(price) <= 200000 && !/^\d+$/.test(name)) {
       items.push({
-        name,
-        unitPrice: price,
-        qty: 1,
+        name, unitPrice: price, qty: 1,
         taxMode: /[*※軽]/.test(m[3] || '') ? 'ex8' : 'inc',
-        discountVal: 0,
-        discountType: 'yen',
-        category: 'その他',
-        storage: '冷蔵'
+        discountVal: 0, discountType: 'yen', category: 'その他', storage: '冷蔵'
       });
     }
   }
@@ -300,9 +330,7 @@ async function parseWithTesseract(filePath, options = {}) {
 }
 
 async function recognizeReceipt(filePath, preferredEngine = 'auto', options = {}) {
-  if (preferredEngine === 'tesseract') {
-    return parseWithTesseract(filePath, options);
-  }
+  if (preferredEngine === 'tesseract') return parseWithTesseract(filePath, options);
   return parseWithTransformersJS(filePath, options);
 }
 
@@ -318,25 +346,32 @@ function sanitizeMenuList(rawMenus) {
   })).filter((m) => m.description);
 }
 
-async function generateMenuCandidates(ingredients = []) {
+async function generateMenuCandidates(ingredients = [], prefs = {}) {
   const cleanList = (Array.isArray(ingredients) ? ingredients : [])
     .map((s) => safeCleanText(s, 60))
     .filter(Boolean)
     .slice(0, 20);
-  if (cleanList.length === 0) {
-    throw new Error('対象となる食材がありません');
-  }
+  if (cleanList.length === 0) throw new Error('対象となる食材がありません');
+
+  const maxTime = safeCleanText(prefs?.maxTime || '指定なし', 30);
+  const cookingStyle = safeCleanText(prefs?.cookingStyle || '指定なし', 40);
+  const genre = safeCleanText(prefs?.genre || '指定なし', 40);
+  const condLines = [
+    maxTime !== '指定なし' ? `希望調理時間: ${maxTime}` : '',
+    cookingStyle !== '指定なし' ? `調理法・条件: ${cookingStyle}` : '',
+    genre !== '指定なし' ? `ジャンル: ${genre}` : ''
+  ].filter(Boolean);
 
   if (tfModel && tfProcessor) {
     try {
       const res = await enqueueInference(async () => {
         const prompt = `冷蔵庫にある次の食材を優先的に使い切る家庭料理のメニュー候補を3つ考え、以下のJSON形式のみを出力してください。
 食材: ${cleanList.join('、')}
-{
+${condLines.length > 0 ? `条件:\n${condLines.join('\n')}\n` : ''}{
   "menus": [
     {
-      "title": "料理名（主菜＋副菜など）",
-      "time": "調理時間（例: 約15分）",
+      "title": "料理名",
+      "time": "調理時間（例: 約10分）",
       "description": "使用する食材と簡単な作り方・味付けのポイント",
       "missingItems": ["買い足すとさらに美味しくなる食材1", "食材2"]
     }
@@ -353,9 +388,7 @@ async function generateMenuCandidates(ingredients = []) {
         if (match) {
           const parsed = JSON.parse(match[0]);
           const validMenus = sanitizeMenuList(parsed.menus);
-          if (validMenus.length > 0) {
-            return { source: 'ローカルAI (Qwen2.5-VL)', menus: validMenus };
-          }
+          if (validMenus.length > 0) return { source: 'ローカルAI (Qwen2.5-VL)', menus: validMenus };
         }
         return null;
       });
@@ -368,26 +401,29 @@ async function generateMenuCandidates(ingredients = []) {
   const mainItem = cleanList[0];
   const secondItem = cleanList[1] || cleanList[0];
   const allJoined = cleanList.slice(0, 4).join('・');
+  const timeLabel = maxTime !== '指定なし' ? maxTime : '約12分';
+  const stylePrefix = cookingStyle !== '指定なし' ? `【${cookingStyle}】` : '';
+  const genrePrefix = genre !== '指定なし' ? `${genre}風 ` : '';
 
   return {
-    source: 'スマート献立提案',
+    source: `スマート献立提案${condLines.length > 0 ? `（${condLines.join(' / ')}）` : ''}`,
     menus: sanitizeMenuList([
       {
-        title: `${allJoined}の甘辛スタミナ炒め`,
-        time: '約12分',
-        description: `冷蔵庫の「${allJoined}」を食べやすい大きさに切り、ごま油で炒めて醤油・みりん・砂糖（または焼肉のタレ）で絡めるメインおかずです。`,
+        title: `${stylePrefix}${genrePrefix}${allJoined}のスピード炒め`,
+        time: timeLabel,
+        description: `${stylePrefix}冷蔵庫の「${allJoined}」を使い、${maxTime !== '指定なし' ? `${maxTime}以内で手早く` : '短時間で'}仕上げるメイン料理です。`,
         missingItems: ['キャベツ', 'もやし']
       },
       {
-        title: `${mainItem}と${secondItem}の具だくさん味噌汁（または中華スープ）`,
+        title: `${stylePrefix}${mainItem}と${secondItem}の具だくさんスープ`,
         time: '約10分',
-        description: `余りがちな「${mainItem}」と「${secondItem}」を一口大にして煮込むだけ。汁物にすることで野菜やタンパク質を一度に無理なく消費できます。`,
+        description: `「${mainItem}」と「${secondItem}」を一口大にして煮込むだけ。余り食材を無駄なく使い切れます。`,
         missingItems: ['豆腐', '長ねぎ']
       },
       {
-        title: `${mainItem}のふんわり卵とじ丼 / チーズ焼き`,
+        title: `${stylePrefix}${mainItem}の卵とじ・アレンジ焼き`,
         time: '約15分',
-        description: `「${mainItem}」をめんつゆでさっと煮て溶き卵でとじるか、耐熱皿に並べてチーズをのせトースターで焼き目をつける時短メニューです。`,
+        description: `「${mainItem}」をメインにした手軽な一皿。味付けを変えて飽きずに楽しめます。`,
         missingItems: ['卵', 'ピザ用チーズ']
       }
     ])
@@ -404,9 +440,9 @@ async function diagnoseHousehold({ period, mode, receipts = [], incomes = [], se
   };
 
   const calcSub = (it) => {
-    const base = Math.max(1, Number(it.qty) || 1) * Math.max(0, Number(it.unitPrice) || 0);
+    const base = Math.max(1, Number(it.qty) || 1) * (Number(it.unitPrice) || 0);
     const disc = Math.max(0, Number(it.discountVal) || 0);
-    const after = it.discountType === 'percent' ? Math.round(base * (1 - Math.min(100, disc) / 100)) : Math.max(0, base - disc);
+    const after = it.discountType === 'percent' ? Math.round(base * (1 - Math.min(100, disc) / 100)) : (base >= 0 ? Math.max(0, base - disc) : base + disc);
     if (it.taxMode === 'ex8') return Math.floor(after * 1.08);
     if (it.taxMode === 'ex10') return Math.floor(after * 1.10);
     return after;
@@ -417,7 +453,7 @@ async function diagnoseHousehold({ period, mode, receipts = [], incomes = [], se
       return Number(r.manualTotal);
     }
     const s = (r.items || []).reduce((acc, it) => acc + calcSub(it), 0);
-    return Math.max(0, s - (Math.max(0, Number(r.overallDiscount) || 0)));
+    return s - Math.max(0, Number(r.overallDiscount) || 0);
   };
 
   const confirmedReceipts = (Array.isArray(receipts) ? receipts : []).filter((r) => r && !r.isDraft);
@@ -450,34 +486,20 @@ async function diagnoseHousehold({ period, mode, receipts = [], incomes = [], se
   const topCat = sortedCats[0];
   const budget = Number(settings?.monthlyBudget) || 0;
 
-  let prevDiffText = '';
-  if (safeMode === 'month' && /^\d{4}-\d{2}$/.test(safePeriod)) {
-    const [y, m] = safePeriod.split('-').map(Number);
-    const prevD = new Date(Date.UTC(y, m - 2, 1));
-    const prevYm = `${prevD.getUTCFullYear()}-${String(prevD.getUTCMonth() + 1).padStart(2, '0')}`;
-    const prevSpend = confirmedReceipts.filter((r) => (r.date || '').startsWith(prevYm)).reduce((s, r) => s + getTot(r), 0);
-    if (prevSpend > 0) {
-      const diff = totalExpense - prevSpend;
-      prevDiffText = `・前月（${prevYm}）比: ${diff >= 0 ? `+¥${diff.toLocaleString()}（増加傾向）` : `-¥${Math.abs(diff).toLocaleString()}（節約達成）`}`;
-    }
-  }
-
   const lines = [
     `【${safeMode === 'all' ? '全期間' : safeMode === 'year' ? `${safePeriod}年` : safePeriod} 家計診断サマリー】`,
     `・総収入: ¥${totalIncome.toLocaleString()} ／ 総支出: ¥${totalExpense.toLocaleString()}（収支差額: ${balance >= 0 ? '+' : ''}¥${balance.toLocaleString()}）`,
-    prevDiffText,
     safeMode === 'month' && budget > 0
       ? `・月間予算（¥${budget.toLocaleString()}）に対して: ${totalExpense <= budget ? `残り ¥${(budget - totalExpense).toLocaleString()} の黒字ペースです。` : `¥${(totalExpense - budget).toLocaleString()} 予算を超過しています。`}`
       : '',
     '',
     '【支出傾向と節約ポイント】',
     topCat
-      ? `1. 最大の支出カテゴリは「${topCat[0]}」（¥${topCat[1].toLocaleString()} / 全体の${totalExpense > 0 ? Math.round((topCat[1] / totalExpense) * 100) : 0}%）です。底値トラッカーで最安店舗を確認しながらまとめ買いすると効果的です。`
-      : '1. まだ支出データが少ないため、まずはレシート登録を続けて傾向を把握しましょう。',
+      ? `1. 最大の支出カテゴリは「${topCat[0]}」（¥${topCat[1].toLocaleString()} / 全体の${totalExpense > 0 ? Math.round((topCat[1] / totalExpense) * 100) : 0}%）です。`
+      : '1. まだ支出データが少ないため、レシート登録を続けて傾向を把握しましょう。',
     wastedCount > 0
-      ? `2. 食品廃棄ロスが ${wastedCount}点（¥${wastedAmt.toLocaleString()}）発生しています。特に「${Object.keys(wastedNames).slice(0, 3).join('・')}」は購入量を減らすか冷凍保存をご活用ください。`
-      : '2. 食品廃棄ロスはゼロです！食材を無駄なく使い切れており素晴らしい管理状態です。',
-    '3. 定例買い物テンプレートや店舗の特売日通知を活用することで、衝動買いを防ぎつつポイント還元を最大化できます。'
+      ? `2. 食品廃棄ロスが ${wastedCount}点（¥${wastedAmt.toLocaleString()}）発生しています。特に「${Object.keys(wastedNames).slice(0, 3).join('・')}」は購入量や保存方法を見直しましょう。`
+      : '2. 食品廃棄ロスはゼロです！食材を無駄なく使い切れています。'
   ].filter((l, i, arr) => l !== '' || (i > 0 && arr[i - 1] !== ''));
 
   return { report: lines.join('\n') };
@@ -486,5 +508,7 @@ async function diagnoseHousehold({ period, mode, receipts = [], incomes = [], se
 module.exports = {
   recognizeReceipt,
   generateMenuCandidates,
-  diagnoseHousehold
+  diagnoseHousehold,
+  getOcrEngineStatus,
+  preloadOcrEngine
 };
