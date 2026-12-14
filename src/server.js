@@ -1695,3 +1695,610 @@ function processRecurringIncomes(forceNow = false, targetUserId = null) {
   if (postedCount > 0) broadcastUpdate('all', targetUserId);
   return postedCount;
 }
+
+// --- SSE ---
+app.get('/api/events', requireAuth, (req, res) => {
+  const ip = getClientIp(req);
+  let ipCount = 0;
+  for (const c of sseClients) { if (c.ip === ip) ipCount++; }
+  if (sseClients.size >= MAX_SSE_CLIENTS || ipCount >= MAX_SSE_PER_IP) {
+    return res.status(429).json({ error: 'リアルタイム同期の同時接続数が上限に達しました' });
+  }
+  const streamUserId = resolveUserId(req);
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.write(`data: ${JSON.stringify({ type: 'connected', userId: streamUserId })}\n\n`);
+  const client = { res, userId: streamUserId, ip };
+  sseClients.add(client);
+  const keepAlive = setInterval(() => res.write(': ping\n\n'), 25000);
+  req.on('close', () => { clearInterval(keepAlive); sseClients.delete(client); });
+});
+
+// --- DB ヘルパー ---
+function getAllReceipts(userId = 'default') {
+  const receiptRows = db.prepare('SELECT * FROM receipts WHERE user_id = ? ORDER BY date DESC, created_at DESC').all(userId);
+  if (receiptRows.length === 0) return [];
+  const itemRows = db.prepare('SELECT i.* FROM items i INNER JOIN receipts r ON i.receipt_id = r.id WHERE r.user_id = ?').all(userId);
+  const byReceipt = new Map();
+  for (const row of itemRows) {
+    if (!byReceipt.has(row.receipt_id)) byReceipt.set(row.receipt_id, []);
+    byReceipt.get(row.receipt_id).push({
+      id: row.id, janCode: row.jan_code || '', name: row.name, unitPrice: row.unit_price, qty: row.qty,
+      remainingQty: row.remaining_qty !== null && row.remaining_qty !== undefined ? row.remaining_qty : row.qty,
+      taxMode: row.tax_mode, discountVal: row.discount_val, discountType: row.discount_type,
+      category: row.category, storage: row.storage, expiryDate: row.expiry_date, status: row.status,
+      splitMode: row.split_mode || 'equal', splitPayer: row.split_payer || '',
+      splitAmount: row.split_amount === null || row.split_amount === undefined ? '' : row.split_amount
+    });
+  }
+  return receiptRows.map((r) => ({
+    id: r.id, userId: r.user_id || 'default', date: r.date, store: r.store,
+    payer: r.payer || '自分', paymentMethod: r.payment_method || '現金',
+    overallDiscount: Number(r.overall_discount) || 0, overallDiscountReason: r.overall_discount_reason || '',
+    taxType: r.tax_type || '内税', tax8Base: r.tax8_base ?? '', tax8Amount: r.tax8_amount ?? '',
+    tax10Base: r.tax10_base ?? '', tax10Amount: r.tax10_amount ?? '',
+    manualTotal: r.manual_total === null ? '' : r.manual_total,
+    memo: r.memo || '', imagePath: r.image_path || '', isDraft: Boolean(r.is_draft),
+    items: byReceipt.get(r.id) || []
+  }));
+}
+
+function learnBarcodeFromItem(buyDate, it, userId = 'default') {
+  const jan = cleanStr(it.janCode, 32), cleanName = cleanStr(it.name, 80);
+  if (!jan || !cleanName) return;
+  const autoUpdate = getUserSettings(userId).autoUpdateBarcodeOnSave !== false;
+  let shelfDays = null;
+  if (isValidDateStr(buyDate) && isValidDateStr(it.expiryDate)) {
+    const diff = Math.round((new Date(it.expiryDate + 'T00:00:00') - new Date(buyDate + 'T00:00:00')) / 86400000);
+    if (diff >= 0 && diff <= 1000) shelfDays = diff;
+  }
+  if (autoUpdate) {
+    db.prepare(`
+      INSERT INTO barcode_master (jan_code, name, unit_price, tax_mode, category, storage, shelf_days, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(jan_code) DO UPDATE SET name = excluded.name, unit_price = CASE WHEN excluded.unit_price > 0 THEN excluded.unit_price ELSE barcode_master.unit_price END,
+      tax_mode = excluded.tax_mode, category = excluded.category, storage = excluded.storage, shelf_days = COALESCE(excluded.shelf_days, barcode_master.shelf_days), updated_at = CURRENT_TIMESTAMP
+    `).run(jan, cleanName, clampInt(it.unitPrice, 0, 10000000, 0), it.taxMode || 'inc', cleanStr(it.category, 30) || 'その他', cleanStr(it.storage, 20) || '冷蔵', shelfDays);
+  } else {
+    db.prepare('INSERT OR IGNORE INTO barcode_master (jan_code, name, unit_price, tax_mode, category, storage, shelf_days, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)')
+      .run(jan, cleanName, clampInt(it.unitPrice, 0, 10000000, 0), it.taxMode || 'inc', cleanStr(it.category, 30) || 'その他', cleanStr(it.storage, 20) || '冷蔵', shelfDays);
+  }
+}
+
+function replenishStockByName(itemName, userId = 'default') {
+  const clean = cleanStr(itemName, 80);
+  if (clean) db.prepare("UPDATE stock_items SET level = 'full', updated_at = CURRENT_TIMESTAMP WHERE name = ? AND user_id = ? AND level != 'full'").run(clean, userId);
+}
+
+function saveReceiptItems(receiptId, buyDate, items, userId) {
+  const uPrefs = getUserSettings(userId);
+  const validCats = new Set(uPrefs.categories || DEFAULT_USER_PREFS.categories);
+  const validStors = new Set(uPrefs.storages || DEFAULT_USER_PREFS.storages);
+  const stmtItem = db.prepare(`
+    INSERT INTO items (id, receipt_id, jan_code, name, unit_price, qty, remaining_qty, tax_mode, discount_val, discount_type, category, storage, expiry_date, status, split_mode, split_payer, split_amount)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const it of (items || []).slice(0, 300)) {
+    const cleanName = cleanStr(it.name, 100);
+    if (!cleanName) continue;
+    const itemId = cleanStr(it.id, 40) || `i_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const qtyNum = clampInt(it.qty, 1, 99999, 1);
+    const st = ['active', 'consumed', 'wasted'].includes(it.status) ? it.status : 'active';
+    const remNum = (st === 'consumed' || st === 'wasted') ? 0 : (it.remainingQty !== undefined && it.remainingQty !== null ? clampInt(it.remainingQty, 0, 99999, qtyNum) : qtyNum);
+    const expiryClean = it.expiryDate && isValidDateStr(it.expiryDate) ? it.expiryDate : '';
+    const rawCat = cleanStr(it.category, 30);
+    const safeCat = validCats.has(rawCat) ? rawCat : (validCats.has('その他') ? 'その他' : [...validCats][0] || 'その他');
+    const rawStor = cleanStr(it.storage, 20);
+    const safeStor = validStors.has(rawStor) ? rawStor : ([...validStors][0] || '冷蔵');
+
+    stmtItem.run(
+      itemId, receiptId, cleanStr(it.janCode, 32), cleanName, clampInt(it.unitPrice, -10000000, 10000000, 0),
+      qtyNum, remNum, ['inc', 'ex8', 'ex10'].includes(it.taxMode) ? it.taxMode : 'inc',
+      clampInt(it.discountVal, 0, 10000000, 0), it.discountType === 'percent' ? 'percent' : 'yen',
+      safeCat, safeStor, expiryClean, st, ['equal', 'sole', 'fixed'].includes(it.splitMode) ? it.splitMode : 'equal',
+      cleanStr(it.splitPayer, 30), toNullableInt(it.splitAmount, 0, 100000000)
+    );
+    learnBarcodeFromItem(buyDate, { ...it, name: cleanName, category: safeCat, storage: safeStor, expiryDate: expiryClean }, userId);
+    replenishStockByName(cleanName, userId);
+  }
+}
+
+function sanitizeImagePathForUser(imagePath, userId) {
+  const clean = cleanStr(imagePath, 200);
+  if (!clean || !clean.startsWith('/uploads/')) return '';
+  const safeName = path.basename(clean);
+  if (safeName !== clean.slice('/uploads/'.length)) return '';
+  const fullPath = path.join(UPLOAD_DIR, safeName);
+  if (!fs.existsSync(fullPath)) return '';
+  const owned = db.prepare('SELECT 1 FROM upload_owners WHERE filename = ? AND user_id = ? LIMIT 1').get(safeName, userId);
+  const existing = db.prepare('SELECT 1 FROM receipts WHERE image_path = ? AND user_id = ? LIMIT 1').get(`/uploads/${safeName}`, userId);
+  if (!owned && !existing) return '';
+  return `/uploads/${safeName}`;
+}
+
+const insertReceiptTx = db.transaction((receipt) => {
+  const userId = receipt.userId || 'default', uPrefs = getUserSettings(userId);
+  const validPays = new Set(uPrefs.paymentMethods || DEFAULT_USER_PREFS.paymentMethods);
+  const rawPay = cleanStr(receipt.paymentMethod, 30);
+  const safePay = validPays.has(rawPay) ? rawPay : (uPrefs.defaultPayment || [...validPays][0] || '現金');
+  const dateClean = isValidDateStr(receipt.date) ? receipt.date : getTodayJST();
+  const imgClean = sanitizeImagePathForUser(receipt.imagePath, userId);
+
+  db.prepare(`
+    INSERT INTO receipts (id, user_id, date, store, payer, payment_method, overall_discount, overall_discount_reason, tax_type, tax8_base, tax8_amount, tax10_base, tax10_amount, manual_total, memo, image_path, is_draft)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    receipt.id, userId, dateClean, cleanStr(receipt.store, 80), cleanStr(receipt.payer, 30) || '自分', safePay,
+    clampInt(receipt.overallDiscount, 0, 100000000, 0), cleanStr(receipt.overallDiscountReason, 100),
+    receipt.taxType === '外税' ? '外税' : '内税', toNullableInt(receipt.tax8Base), toNullableInt(receipt.tax8Amount),
+    toNullableInt(receipt.tax10Base), toNullableInt(receipt.tax10Amount), toNullableInt(receipt.manualTotal),
+    cleanStr(receipt.memo, 300), imgClean, receipt.isDraft ? 1 : 0
+  );
+  saveReceiptItems(receipt.id, dateClean, receipt.items, userId);
+});
+
+const updateReceiptTx = db.transaction((id, receipt, userId = 'default') => {
+  const uPrefs = getUserSettings(userId);
+  const validPays = new Set(uPrefs.paymentMethods || DEFAULT_USER_PREFS.paymentMethods);
+  const rawPay = cleanStr(receipt.paymentMethod, 30);
+  const safePay = validPays.has(rawPay) ? rawPay : (uPrefs.defaultPayment || [...validPays][0] || '現金');
+  const dateClean = isValidDateStr(receipt.date) ? receipt.date : getTodayJST();
+  const imgClean = sanitizeImagePathForUser(receipt.imagePath, userId);
+
+  db.prepare(`
+    UPDATE receipts SET date = ?, store = ?, payer = ?, payment_method = ?, overall_discount = ?, overall_discount_reason = ?,
+      tax_type = ?, tax8_base = ?, tax8_amount = ?, tax10_base = ?, tax10_amount = ?, manual_total = ?, memo = ?, image_path = ?, is_draft = ?
+    WHERE id = ? AND user_id = ?
+  `).run(
+    dateClean, cleanStr(receipt.store, 80), cleanStr(receipt.payer, 30) || '自分', safePay,
+    clampInt(receipt.overallDiscount, 0, 100000000, 0), cleanStr(receipt.overallDiscountReason, 100),
+    receipt.taxType === '外税' ? '外税' : '内税', toNullableInt(receipt.tax8Base), toNullableInt(receipt.tax8Amount),
+    toNullableInt(receipt.tax10Base), toNullableInt(receipt.tax10Amount), toNullableInt(receipt.manualTotal),
+    cleanStr(receipt.memo, 300), imgClean, receipt.isDraft ? 1 : 0, id, userId
+  );
+  db.prepare('DELETE FROM items WHERE receipt_id = ?').run(id);
+  saveReceiptItems(id, dateClean, receipt.items, userId);
+});
+
+function deleteImageFileIfUnused(imagePath) {
+  if (!imagePath || !imagePath.startsWith('/uploads/')) return;
+  const safeName = path.basename(imagePath);
+  if (db.prepare('SELECT COUNT(*) AS c FROM receipts WHERE image_path = ?').get(`/uploads/${safeName}`).c > 0) return;
+  const full = path.join(UPLOAD_DIR, safeName);
+  if (fs.existsSync(full)) fs.unlink(full, () => {});
+  db.prepare('DELETE FROM upload_owners WHERE filename = ?').run(safeName);
+}
+
+// --- 画像アップロード & OCR & AI分析 API ---
+app.post('/api/upload', requireAuth, (req, res, next) => {
+  upload.single('image')(req, res, (err) => {
+    if (err) return res.status(400).json({ error: err.message || 'アップロードに失敗しました' });
+    next();
+  });
+}, (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'ファイルがありません' });
+  const fullPath = path.join(UPLOAD_DIR, req.file.filename);
+  if (!verifyImageMagicBytes(fullPath)) { fs.unlink(fullPath, () => {}); return res.status(400).json({ error: '有効な画像ファイルではありません' }); }
+  hardenFilePermissions(fullPath);
+  const userId = resolveUserId(req);
+  db.prepare('INSERT INTO upload_owners (filename, user_id, created_at) VALUES (?, ?, ?) ON CONFLICT(filename) DO UPDATE SET user_id = excluded.user_id, created_at = excluded.created_at')
+    .run(req.file.filename, userId, Date.now());
+  res.json({ imagePath: `/uploads/${req.file.filename}` });
+});
+
+app.post('/api/ocr', requireAuth, heavyAiLimiter, async (req, res) => {
+  try {
+    const userId = resolveUserId(req), { imagePath, engine = 'auto' } = req.body || {};
+    if (!imagePath || typeof imagePath !== 'string' || !imagePath.startsWith('/uploads/')) return res.status(400).json({ error: '有効な画像パスを指定してください' });
+    const safeName = path.basename(imagePath);
+    if (safeName !== imagePath.slice('/uploads/'.length)) return res.status(400).json({ error: '不正な画像パスです' });
+    const fullPath = path.join(UPLOAD_DIR, safeName);
+    if (!fs.existsSync(fullPath)) return res.status(404).json({ error: '対象の画像ファイルが見つかりません' });
+    if (!isAdminAuthenticated(req)) {
+      const owned = db.prepare('SELECT 1 FROM upload_owners WHERE filename = ? AND user_id = ? LIMIT 1').get(safeName, userId)
+        || db.prepare('SELECT 1 FROM receipts WHERE image_path = ? AND user_id = ? LIMIT 1').get(`/uploads/${safeName}`, userId);
+      if (!owned) return res.status(403).json({ error: 'この画像に対するOCR権限がありません' });
+    }
+    const s = getAppSettings(), uPrefs = getUserSettings(userId);
+    const targetEngine = ['transformers', 'tesseract'].includes(engine) ? engine : s.ocrEngine;
+    const result = await withTimeout(recognizeReceipt(fullPath, targetEngine, { maxSide: Number(s.ocrMaxSide) || 1260, categories: uPrefs.categories, paymentMethods: uPrefs.paymentMethods }), OCR_TIMEOUT_MS, 'OCR解析');
+    res.json(result);
+  } catch (err) {
+    console.error('[OCR Error]', err.message);
+    res.status(500).json({ error: err.message || 'OCR解析に失敗しました' });
+  }
+});
+
+app.post('/api/ai-menu', requireAuth, heavyAiLimiter, async (req, res) => {
+  try {
+    const { ingredients, prefs } = req.body || {};
+    if (!Array.isArray(ingredients) || ingredients.length > 30) return res.status(400).json({ error: '食材リストの形式が不正です' });
+    const sanitizedIngredients = ingredients.map((x) => cleanStr(x, 60)).filter(Boolean);
+    const result = await withTimeout(generateMenuCandidates(sanitizedIngredients, prefs || {}), OCR_TIMEOUT_MS, 'メニュー候補生成');
+    res.json(result);
+  } catch (err) { res.status(400).json({ error: err.message || 'メニュー候補の生成に失敗しました' }); }
+});
+
+app.post('/api/ai-diagnose', requireAuth, heavyAiLimiter, async (req, res) => {
+  try {
+    const userId = resolveUserId(req), { period, mode = 'month' } = req.body || {};
+    const validMode = ['month', 'year', 'all'].includes(mode) ? mode : 'month';
+    const result = await withTimeout(diagnoseHousehold({ period: cleanStr(period, 10), mode: validMode, receipts: getAllReceipts(userId), incomes: db.prepare('SELECT * FROM incomes WHERE user_id = ?').all(userId), settings: getUserSettings(userId) }), OCR_TIMEOUT_MS, '家計診断');
+    res.json(result);
+  } catch (err) { console.error('[AI Diagnose Error]', err.message); res.status(500).json({ error: err.message || 'AI家計診断に失敗しました' }); }
+});
+
+// --- レシート API ---
+app.get('/api/receipts', requireAuth, (req, res) => { res.json(getAllReceipts(resolveUserId(req))); });
+
+app.post('/api/receipts', requireAuth, (req, res) => {
+  const userId = resolveUserId(req), receipt = req.body, cleanStore = cleanStr(receipt?.store, 80);
+  if (!receipt || !cleanStore || !Array.isArray(receipt.items)) return res.status(400).json({ error: '入力データが不正です' });
+  const normalizedItems = receipt.items.filter((i) => cleanStr(i?.name, 100) !== '');
+  if (!receipt.isDraft && normalizedItems.length === 0) return res.status(400).json({ error: '商品名を1つ以上入力してください' });
+  receipt.id = `r_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+  receipt.userId = userId; receipt.store = cleanStore; receipt.items = normalizedItems;
+  insertReceiptTx(receipt); broadcastUpdate('all', userId); res.status(201).json(receipt);
+});
+
+app.put('/api/receipts/:id', requireAuth, (req, res) => {
+  const userId = resolveUserId(req), { id } = req.params;
+  const existing = db.prepare('SELECT image_path FROM receipts WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) return res.status(404).json({ error: 'レシートが見つかりません' });
+  const cleanStore = cleanStr(req.body?.store, 80);
+  if (!cleanStore || !Array.isArray(req.body?.items)) return res.status(400).json({ error: '入力データが不正です' });
+  updateReceiptTx(id, { ...req.body, store: cleanStore, userId }, userId);
+  const savedRow = db.prepare('SELECT image_path FROM receipts WHERE id = ? AND user_id = ?').get(id, userId);
+  if (existing.image_path && existing.image_path !== (savedRow?.image_path || '')) deleteImageFileIfUnused(existing.image_path);
+  broadcastUpdate('all', userId); res.json({ ok: true });
+});
+
+app.delete('/api/receipts/:id', requireAuth, (req, res) => {
+  const userId = resolveUserId(req), { id } = req.params;
+  const existing = db.prepare('SELECT date, store, image_path FROM receipts WHERE id = ? AND user_id = ?').get(id, userId);
+  db.prepare('DELETE FROM receipts WHERE id = ? AND user_id = ?').run(id, userId);
+  if (existing?.image_path) deleteImageFileIfUnused(existing.image_path);
+  if (existing) writeAuditLog(req, 'RECEIPT_DELETE', `[${userId}] ${existing.date} ${existing.store}`);
+  broadcastUpdate('receipts', userId); res.json({ ok: true });
+});
+
+app.patch('/api/receipts/:receiptId/items/:itemId', requireAuth, (req, res) => {
+  const userId = resolveUserId(req), { receiptId, itemId } = req.params, { status, delta } = req.body || {};
+  if (!db.prepare('SELECT id FROM receipts WHERE id = ? AND user_id = ?').get(receiptId, userId)) return res.status(404).json({ error: 'レシートが見つかりません' });
+  const current = db.prepare('SELECT qty, remaining_qty, status FROM items WHERE id = ? AND receipt_id = ?').get(itemId, receiptId);
+  if (!current) return res.status(404).json({ error: '商品が見つかりません' });
+  const baseQty = Math.max(1, Number(current.qty) || 1), curRem = current.remaining_qty !== null && current.remaining_qty !== undefined ? Number(current.remaining_qty) : baseQty;
+  if (typeof delta === 'number' && Number.isFinite(delta) && delta !== 0) {
+    const nextRem = Math.max(0, curRem + clampInt(delta, -1000, 1000, 0)), nextStatus = nextRem <= 0 ? 'consumed' : 'active';
+    db.prepare('UPDATE items SET remaining_qty = ?, status = ? WHERE id = ? AND receipt_id = ?').run(nextRem, nextStatus, itemId, receiptId);
+    broadcastUpdate('receipts', userId); return res.json({ ok: true, remainingQty: nextRem, status: nextStatus });
+  }
+  if (!['active', 'consumed', 'wasted'].includes(status)) return res.status(400).json({ error: '不正なステータスです' });
+  const nextRem = status === 'active' ? baseQty : 0;
+  db.prepare('UPDATE items SET status = ?, remaining_qty = ? WHERE id = ? AND receipt_id = ?').run(status, nextRem, itemId, receiptId);
+  broadcastUpdate('receipts', userId); res.json({ ok: true, remainingQty: nextRem, status });
+});
+
+// --- インポートドライラン＆実行 ---
+function analyzeImportPayload(data, userId) {
+  const receiptList = Array.isArray(data) ? data : (Array.isArray(data?.receipts) ? data.receipts : null);
+  const incomeList = Array.isArray(data?.incomes) ? data.incomes : [];
+  const stockList = Array.isArray(data?.stocks) ? data.stocks : [];
+  const goalList = Array.isArray(data?.goals) ? data.goals : [];
+  if (!receiptList || receiptList.length > 5000) return { error: 'JSONフォーマットが不正、または件数が上限を超えています' };
+  const totalImportItems = receiptList.reduce((acc, r) => acc + (Array.isArray(r?.items) ? r.items.length : 0), 0);
+  if (totalImportItems > 30000) return { error: 'インポート明細数が上限（30,000件）を超えています' };
+
+  const uPrefs = getUserSettings(userId);
+  const knownCats = new Set(uPrefs.categories || DEFAULT_USER_PREFS.categories);
+  const knownPays = new Set(uPrefs.paymentMethods || DEFAULT_USER_PREFS.paymentMethods);
+  const unknownCategories = new Set(), unknownPayments = new Set();
+  let newReceipts = 0, updateReceipts = 0;
+
+  for (const r of receiptList) {
+    if (!r || typeof r !== 'object' || !cleanStr(r.store, 80)) continue;
+    const rid = cleanStr(r.id, 40);
+    if (rid && db.prepare('SELECT 1 FROM receipts WHERE id = ? AND user_id = ?').get(rid, userId)) updateReceipts++;
+    else newReceipts++;
+    if (r.paymentMethod && !knownPays.has(cleanStr(r.paymentMethod, 30))) unknownPayments.add(cleanStr(r.paymentMethod, 30));
+    for (const it of (r.items || [])) {
+      if (it?.category && !knownCats.has(cleanStr(it.category, 30))) unknownCategories.add(cleanStr(it.category, 30));
+    }
+  }
+
+  return {
+    validReceipts: newReceipts + updateReceipts,
+    newReceipts,
+    updateReceipts,
+    incomesCount: incomeList.length,
+    stocksCount: stockList.length,
+    goalsCount: goalList.length,
+    unknownCategories: [...unknownCategories],
+    unknownPayments: [...unknownPayments]
+  };
+}
+
+app.post('/api/import/dry-run', requireAdmin, (req, res) => {
+  const userId = resolveUserId(req);
+  const summary = analyzeImportPayload(req.body?.data, userId);
+  if (summary.error) return res.status(400).json(summary);
+  res.json({ ok: true, ...summary });
+});
+
+app.post('/api/import', requireAdmin, (req, res) => {
+  const userId = resolveUserId(req), { mode, data } = req.body || {};
+  const validMode = mode === 'overwrite' ? 'overwrite' : 'merge';
+  const check = analyzeImportPayload(data, userId);
+  if (check.error) return res.status(400).json({ error: check.error });
+
+  const receiptList = Array.isArray(data) ? data : data.receipts;
+  const incomeList = Array.isArray(data?.incomes) ? data.incomes : [];
+  const stockList = Array.isArray(data?.stocks) ? data.stocks : [];
+  const goalList = Array.isArray(data?.goals) ? data.goals : [];
+
+  const runImport = db.transaction(() => {
+    if (validMode === 'overwrite') {
+      db.prepare('DELETE FROM receipts WHERE user_id = ?').run(userId);
+      if (incomeList.length > 0) db.prepare('DELETE FROM incomes WHERE user_id = ?').run(userId);
+      if (stockList.length > 0) db.prepare('DELETE FROM stock_items WHERE user_id = ?').run(userId);
+      if (goalList.length > 0) db.prepare('DELETE FROM savings_goals WHERE user_id = ?').run(userId);
+    }
+    for (const r of receiptList) {
+      if (!r || typeof r !== 'object' || !cleanStr(r.store, 80)) continue;
+      const id = cleanStr(r.id, 40) || `r_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+      if (db.prepare('SELECT id FROM receipts WHERE id = ? AND user_id = ?').get(id, userId)) updateReceiptTx(id, { ...r, id }, userId);
+      else insertReceiptTx({ ...r, id, userId });
+    }
+    const upsertInc = db.prepare('INSERT INTO incomes (id, user_id, date, title, category, amount, receiver, memo) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET date = excluded.date, title = excluded.title, category = excluded.category, amount = excluded.amount, receiver = excluded.receiver, memo = excluded.memo');
+    for (const inc of incomeList.slice(0, 5000)) {
+      if (!inc || typeof inc !== 'object') continue;
+      upsertInc.run(cleanStr(inc.id, 40) || `inc_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, userId, isValidDateStr(inc.date) ? inc.date : getTodayJST(), cleanStr(inc.title, 80) || '収入', cleanStr(inc.category, 30) || '給与・バイト', clampInt(inc.amount, 0, 1000000000, 0), cleanStr(inc.receiver, 30) || '自分', cleanStr(inc.memo, 200));
+    }
+    const upsertStk = db.prepare('INSERT INTO stock_items (id, user_id, name, category, storage, level, note) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, category = excluded.category, storage = excluded.storage, level = excluded.level, note = excluded.note');
+    for (const st of stockList.slice(0, 2000)) {
+      if (!st || typeof st !== 'object') continue;
+      upsertStk.run(cleanStr(st.id, 40) || `stk_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, userId, cleanStr(st.name, 80) || '常備品', cleanStr(st.category, 30) || '日用品', cleanStr(st.storage, 20) || '常温', ['full', 'low', 'empty'].includes(st.level) ? st.level : 'full', cleanStr(st.note, 150));
+    }
+    const upsertGoal = db.prepare('INSERT INTO savings_goals (id, user_id, title, target_amount, saved_amount, deadline, memo) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title = excluded.title, target_amount = excluded.target_amount, saved_amount = excluded.saved_amount, deadline = excluded.deadline, memo = excluded.memo');
+    for (const g of goalList.slice(0, 1000)) {
+      if (!g || typeof g !== 'object') continue;
+      upsertGoal.run(cleanStr(g.id, 40) || `goal_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, userId, cleanStr(g.title, 60) || '貯金目標', clampInt(g.target_amount ?? g.targetAmount, 0, 1000000000, 0), clampInt(g.saved_amount ?? g.savedAmount, 0, 1000000000, 0), g.deadline && isValidDateStr(g.deadline) ? g.deadline : '', cleanStr(g.memo, 200));
+    }
+  });
+  runImport();
+  writeAuditLog(req, 'DATA_IMPORT', `[${userId}] モード=${validMode} レシート=${check.validReceipts}件 収入=${incomeList.length}件`);
+  broadcastUpdate('all', userId); res.json({ ok: true });
+});
+
+app.delete('/api/receipts', requireAdmin, (req, res) => {
+  const userId = resolveUserId(req);
+  const imgs = db.prepare("SELECT image_path FROM receipts WHERE user_id = ? AND image_path != ''").all(userId);
+  db.prepare('DELETE FROM receipts WHERE user_id = ?').run(userId);
+  db.prepare('DELETE FROM incomes WHERE user_id = ?').run(userId);
+  for (const r of imgs) deleteImageFileIfUnused(r.image_path);
+  writeAuditLog(req, 'DATA_RESET_ALL', `[${userId}] 対象ユーザーの全レシート・全収入データを削除`);
+  broadcastUpdate('all', userId); res.json({ ok: true });
+});
+
+// --- 買い物リスト API ---
+app.get('/api/shopping', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  res.json(db.prepare('SELECT * FROM shopping_list WHERE user_id = ? ORDER BY checked ASC, created_at DESC').all(userId).map((r) => ({ ...r, checked: Boolean(r.checked) })));
+});
+
+app.post('/api/shopping', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  const { janCode = '', name, note = '', targetPrice = null, category = 'その他', storage = '冷蔵', qty = 1 } = req.body || {};
+  const cleanName = cleanStr(name, 80);
+  if (!cleanName) return res.status(400).json({ error: '商品名を入力してください' });
+  const id = `s_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+  const tp = targetPrice === '' || targetPrice === null || targetPrice === undefined || isNaN(Number(targetPrice)) ? null : clampInt(targetPrice, 0, 10000000, 0);
+  db.prepare('INSERT INTO shopping_list (id, user_id, jan_code, name, note, target_price, category, storage, qty, checked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)')
+    .run(id, userId, cleanStr(janCode, 32), cleanName, cleanStr(note, 150), tp, cleanStr(category, 30) || 'その他', cleanStr(storage, 20) || '冷蔵', clampInt(qty, 1, 9999, 1));
+  broadcastUpdate('shopping', userId); res.status(201).json({ id });
+});
+
+app.patch('/api/shopping/:id', requireAuth, (req, res) => {
+  const userId = resolveUserId(req), { id } = req.params, { checked, qty } = req.body || {};
+  if (typeof checked === 'boolean') db.prepare('UPDATE shopping_list SET checked = ? WHERE id = ? AND user_id = ?').run(checked ? 1 : 0, id, userId);
+  if (qty !== undefined) db.prepare('UPDATE shopping_list SET qty = ? WHERE id = ? AND user_id = ?').run(clampInt(qty, 1, 9999, 1), id, userId);
+  broadcastUpdate('shopping', userId); res.json({ ok: true });
+});
+
+app.delete('/api/shopping/:id', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  db.prepare('DELETE FROM shopping_list WHERE id = ? AND user_id = ?').run(req.params.id, userId);
+  broadcastUpdate('shopping', userId); res.json({ ok: true });
+});
+
+app.delete('/api/shopping', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  if (req.query.onlyChecked === '1') db.prepare('DELETE FROM shopping_list WHERE checked = 1 AND user_id = ?').run(userId);
+  else db.prepare('DELETE FROM shopping_list WHERE user_id = ?').run(userId);
+  broadcastUpdate('shopping', userId); res.json({ ok: true });
+});
+
+// --- フルバックアップ・復号検証・リストア ---
+function encryptBufferAesGcm(plainBuf, passphrase) {
+  const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12), key = crypto.scryptSync(passphrase, salt, 32);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(plainBuf), cipher.final()]);
+  return Buffer.concat([Buffer.from('RMBKENC1', 'ascii'), salt, iv, cipher.getAuthTag(), encrypted]);
+}
+
+function decryptBufferAesGcm(encBuf, passphrase) {
+  if (encBuf.subarray(0, 8).toString('ascii') !== 'RMBKENC1') return encBuf;
+  const salt = encBuf.subarray(8, 24), iv = encBuf.subarray(24, 36), authTag = encBuf.subarray(36, 52), ciphertext = encBuf.subarray(52);
+  const key = crypto.scryptSync(passphrase, salt, 32);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(authTag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+}
+
+function buildFullArchiveBuffer(rawDbPath) {
+  const dbBytes = fs.readFileSync(rawDbPath), uploadsObj = {};
+  for (const fname of fs.readdirSync(UPLOAD_DIR)) {
+    const safeName = path.basename(fname), full = path.join(UPLOAD_DIR, safeName);
+    if (fs.statSync(full).isFile()) uploadsObj[safeName] = fs.readFileSync(full).toString('base64');
+  }
+  const gz = zlib.gzipSync(Buffer.from(JSON.stringify({ version: 1, createdAt: new Date().toISOString(), dbBase64: dbBytes.toString('base64'), uploads: uploadsObj }), 'utf8'));
+  return Buffer.concat([Buffer.from('RMBKARC1', 'ascii'), gz]);
+}
+
+function inspectBackupFile(filename, passphraseInput = '') {
+  const safeName = path.basename(String(filename || ''));
+  const fullPath = path.join(BACKUP_DIR, safeName);
+  if (!safeName || safeName !== filename || !fs.existsSync(fullPath)) return { error: 'バックアップファイルが見つかりません' };
+  const passphrase = String(passphraseInput || BACKUP_ENCRYPT_KEY || '').trim();
+  let buf = fs.readFileSync(fullPath);
+  const wasEncrypted = buf.subarray(0, 8).toString('ascii') === 'RMBKENC1';
+  if (wasEncrypted) {
+    if (!passphrase) return { error: '暗号化バックアップの復号鍵（パスフレーズ）が必要です' };
+    try { buf = decryptBufferAesGcm(buf, passphrase); } catch { return { error: '復号に失敗しました。暗号鍵が正しくないかデータが破損しています。' }; }
+  }
+
+  const stageDb = path.join(DATA_DIR, `.verify_${Date.now()}_${crypto.randomBytes(3).toString('hex')}.db`);
+  let imageCount = 0, archiveCreatedAt = '';
+  try {
+    if (buf.subarray(0, 8).toString('ascii') === 'RMBKARC1') {
+      const archive = JSON.parse(zlib.gunzipSync(buf.subarray(8)).toString('utf8'));
+      if (!archive || typeof archive.dbBase64 !== 'string') return { error: 'アーカイブ形式が不正です' };
+      archiveCreatedAt = archive.createdAt || '';
+      imageCount = Object.keys(archive.uploads || {}).length;
+      fs.writeFileSync(stageDb, Buffer.from(archive.dbBase64, 'base64'));
+    } else if (buf.subarray(0, 15).toString('ascii') === 'SQLite format 3') {
+      fs.writeFileSync(stageDb, buf);
+    } else {
+      return { error: '認識できないバックアップデータ形式です' };
+    }
+    const tempDb = new Database(stageDb, { readonly: true });
+    const check = tempDb.pragma('integrity_check');
+    const rCount = tempDb.prepare('SELECT COUNT(*) AS c FROM receipts').get().c;
+    const iCount = tempDb.prepare('SELECT COUNT(*) AS c FROM incomes').get().c;
+    tempDb.close();
+    const ok = Array.isArray(check) && check.length === 1 && String(check[0]?.integrity_check || '').toLowerCase() === 'ok';
+    if (!ok) return { error: 'SQLite整合性チェックに失敗しました' };
+    return { ok: true, filename: safeName, wasEncrypted, imageCount, archiveCreatedAt, receiptsCount: rCount, incomesCount: iCount, stageDbPath: stageDb };
+  } catch (err) {
+    try { fs.unlinkSync(stageDb); } catch {}
+    return { error: `検証エラー: ${err.message}` };
+  }
+}
+
+async function runBackup() {
+  fs.mkdirSync(BACKUP_DIR, { recursive: true }); hardenDirPermissions(BACKUP_DIR); runDbIntegrityCheck();
+  const now = new Date();
+  const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+  const rawDbTemp = path.join(BACKUP_DIR, `.tmp_receipts_${stamp}.db`);
+  await db.backup(rawDbTemp);
+  let finalBuf = buildFullArchiveBuffer(rawDbTemp);
+  try { fs.unlinkSync(rawDbTemp); } catch {}
+  let finalName = `receipts_${stamp}.rmbak`;
+  if (BACKUP_ENCRYPT_KEY) { finalBuf = encryptBufferAesGcm(finalBuf, BACKUP_ENCRYPT_KEY); finalName = `${finalName}.enc`; }
+  const outPath = path.join(BACKUP_DIR, finalName);
+  fs.writeFileSync(outPath, finalBuf); hardenFilePermissions(outPath);
+
+  const files = fs.readdirSync(BACKUP_DIR).filter((f) => !f.startsWith('.tmp_') && (f.endsWith('.db') || f.endsWith('.enc') || f.endsWith('.rmbak'))).sort().reverse();
+  files.slice(BACKUP_MAX_FILES).forEach((f) => { try { fs.unlinkSync(path.join(BACKUP_DIR, f)); } catch {} });
+  return finalName;
+}
+
+app.post('/api/admin/backup', requireAdmin, async (req, res) => {
+  try { const filename = await runBackup(); writeAuditLog(req, 'BACKUP_CREATE', filename); res.json({ ok: true, filename }); }
+  catch (err) { console.error('[Backup Error]', err.message); res.status(500).json({ error: 'バックアップに失敗しました' }); }
+});
+
+app.get('/api/admin/backups/:filename', requireAdmin, (req, res) => {
+  const safeName = path.basename(String(req.params.filename || '')), fullPath = path.join(BACKUP_DIR, safeName);
+  const validExt = safeName.endsWith('.db') || safeName.endsWith('.enc') || safeName.endsWith('.rmbak');
+  if (!validExt || safeName !== req.params.filename || !fs.existsSync(fullPath)) return res.status(404).json({ error: 'バックアップファイルが見つかりません' });
+  writeAuditLog(req, 'BACKUP_DOWNLOAD', safeName);
+  res.download(fullPath, safeName);
+});
+
+app.post('/api/admin/backups/verify', requireAdmin, (req, res) => {
+  const info = inspectBackupFile(req.body?.filename, req.body?.passphrase);
+  if (info.stageDbPath) { try { fs.unlinkSync(info.stageDbPath); } catch {} delete info.stageDbPath; }
+  if (info.error) return res.status(400).json(info);
+  writeAuditLog(req, 'BACKUP_VERIFY', `${info.filename} (レシート=${info.receiptsCount}件 / 画像=${info.imageCount}枚)`);
+  res.json(info);
+});
+
+app.post('/api/admin/restore', requireAdmin, async (req, res) => {
+  const info = inspectBackupFile(req.body?.filename, req.body?.passphrase);
+  if (info.error) {
+    if (info.stageDbPath) { try { fs.unlinkSync(info.stageDbPath); } catch {} }
+    return res.status(400).json({ error: info.error });
+  }
+  try {
+    const buf = decryptBufferAesGcm(fs.readFileSync(path.join(BACKUP_DIR, info.filename)), String(req.body?.passphrase || BACKUP_ENCRYPT_KEY || '').trim());
+    if (buf.subarray(0, 8).toString('ascii') === 'RMBKARC1') {
+      const archive = JSON.parse(zlib.gunzipSync(buf.subarray(8)).toString('utf8'));
+      if (archive.uploads && typeof archive.uploads === 'object') {
+        for (const [imgName, b64] of Object.entries(archive.uploads)) {
+          const imgOut = path.join(UPLOAD_DIR, path.basename(imgName));
+          fs.writeFileSync(imgOut, Buffer.from(String(b64 || ''), 'base64'));
+          hardenFilePermissions(imgOut);
+        }
+      }
+    }
+    const liveRestore = new Database(info.stageDbPath);
+    await liveRestore.backup(DB_PATH);
+    liveRestore.close();
+    try { fs.unlinkSync(info.stageDbPath); } catch {}
+    ['', '-wal', '-shm'].forEach((suffix) => { const p = `${DB_PATH}${suffix}`; if (fs.existsSync(p)) hardenFilePermissions(p); });
+    writeAuditLog(req, 'BACKUP_RESTORE', `ファイル=${info.filename}`);
+    broadcastUpdate('all');
+    res.json({ ok: true, message: 'バックアップからDBと画像を復元しました。' });
+  } catch (err) {
+    try { fs.unlinkSync(info.stageDbPath); } catch {}
+    console.error('[Restore Error]', err.message);
+    res.status(500).json({ error: err.message || 'リストア処理に失敗しました' });
+  }
+});
+
+app.use((err, req, res, next) => {
+  if (err && err.type === 'entity.too.large') return res.status(413).json({ error: '送信データサイズが上限を超えています' });
+  console.error('[Unhandled Error]', err?.message || err);
+  if (res.headersSent) return next(err);
+  res.status(500).json({ error: 'サーバー内部エラーが発生しました' });
+});
+
+cron.schedule('15 0 * * *', () => { processRecurringExpenses(false); processRecurringIncomes(false); cleanupStaleUnlinkedUploads(); pruneAuditLogs(); runDbIntegrityCheck(); });
+if (cron.validate(BACKUP_CRON)) cron.schedule(BACKUP_CRON, () => runBackup().catch((e) => console.error('[Cron Backup Error]', e.message)));
+
+processRecurringExpenses(false); processRecurringIncomes(false); cleanupStaleUnlinkedUploads();
+
+function getLanAddresses() {
+  const nets = os.networkInterfaces(), addresses = [];
+  for (const name of Object.keys(nets)) {
+    for (const net of nets[name]) { if (net.family === 'IPv4' && !net.internal) addresses.push(net.address); }
+  }
+  return addresses;
+}
+
+const server = app.listen(PORT, BIND_HOST, () => {
+  const s = getAppSettings();
+  console.log('==========================================');
+  console.log('レシート＆賞味期限管理サーバー 起動');
+  console.log(`バインドホスト       : ${BIND_HOST}:${PORT}`);
+  console.log(`ローカルアクセス     : http://localhost:${PORT}`);
+  getLanAddresses().forEach((ip) => console.log(`他端末アクセス       : http://${ip}:${PORT}`));
+  console.log(`Webログイン認証      : ${s.requireAppAuth ? '有効 (scryptハッシュ認証)' : '無効'}`);
+  console.log(`パスワード最低長     : ${MIN_PASSWORD_LENGTH}文字 / 履歴制限:${PASSWORD_HISTORY_LIMIT}世代`);
+  console.log(`バックアップ先       : ${BACKUP_DIR} (最大${BACKUP_MAX_FILES}世代 / 暗号化:${BACKUP_ENCRYPT_KEY ? '有効' : '無効'})`);
+  if (ALLOWED_IPS.size > 0) console.log(`IP許可リスト         : ${[...ALLOWED_IPS].join(', ')}`);
+  if (usingEphemeralSecretWarning) console.warn('[Security Warning] SESSION_SECRET が未設定または32文字未満です。本番運用時は32文字以上のランダム値を .env に設定してください。');
+  if (hasWeakDefaultCredentials()) console.warn('[Security Warning] 初期パスワードのまま運用されています。管理画面または.envから必ず変更してください。');
+  console.log('==========================================');
+});
+
+function shutdownGracefully(sig) {
+  console.log(`\n[Shutdown] ${sig} を受信しました。安全に終了します...`);
+  for (const client of sseClients) { try { client.res.end(); } catch {} }
+  server.close(() => { try { db.close(); } catch {} process.exit(0); });
+  setTimeout(() => process.exit(0), 5000).unref();
+}
+process.on('SIGINT', () => shutdownGracefully('SIGINT'));
+process.on('SIGTERM', () => shutdownGracefully('SIGTERM'));
