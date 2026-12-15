@@ -2558,7 +2558,7 @@ app.post('/api/upload', requireAuth, (req, res, next) => {
 app.post('/api/ocr', requireAuth, heavyAiLimiter, async (req, res) => {
   let tempOcrFile = '';
   try {
-    const userId = resolveUserId(req), { imagePath, engine = 'auto' } = req.body || {};
+    const userId = resolveUserId(req), { imagePath, engine = 'auto', modelId: reqModelId = '' } = req.body || {};
     if (!imagePath || typeof imagePath !== 'string' || !imagePath.startsWith('/uploads/')) return res.status(400).json({ error: '有効な画像パスを指定してください' });
     const safeName = path.basename(imagePath);
     if (safeName !== imagePath.slice('/uploads/'.length)) return res.status(400).json({ error: '不正な画像パスです' });
@@ -2583,7 +2583,9 @@ app.post('/api/ocr', requireAuth, heavyAiLimiter, async (req, res) => {
     const targetEngine = ['transformers', 'tesseract'].includes(engine) ? engine : s.ocrEngine;
     const knownStores = db.prepare('SELECT DISTINCT store FROM receipts WHERE user_id = ?').all(userId).map((r) => r.store).filter(Boolean);
     const knownItems = db.prepare('SELECT DISTINCT i.name FROM items i INNER JOIN receipts r ON i.receipt_id = r.id WHERE r.user_id = ?').all(userId).map((r) => r.name).filter(Boolean);
-    const activeModelId = cleanStr(s.ocrModelId || FREE_MODEL_CATALOG[0].id, 120);
+    const candidateMid = cleanStr(reqModelId || '', 120);
+    const isValidMid = candidateMid && (FREE_MODEL_CATALOG.some((m) => m.id === candidateMid) || candidateMid.startsWith('onnx-community/') || candidateMid.startsWith('Xenova/'));
+    const activeModelId = isValidMid ? candidateMid : cleanStr(s.ocrModelId || FREE_MODEL_CATALOG[0].id, 120);
     const result = await withTimeout(recognizeReceipt(ocrInputPath, targetEngine, { modelId: activeModelId, maxSide: Number(s.ocrMaxSide) || 1260, categories: uPrefs.categories, paymentMethods: uPrefs.paymentMethods, knownStores, knownItems }), OCR_TIMEOUT_MS, 'OCR解析');
     if (tempOcrFile) { try { fs.unlinkSync(tempOcrFile); } catch {} }
     res.json(result);

@@ -579,7 +579,8 @@
                   <input type="file" id="f-image" accept="image/*" capture="environment" onchange="onSelectReceiptFile(event)" />
                   <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px;">
                     <label style="display:inline-flex; align-items:center; gap:5px; margin:0; font-weight:500; cursor:pointer;"><input type="checkbox" id="ocr-auto-run" checked style="width:auto;" />アップロード後に自動OCR</label>
-                    <select id="ocr-engine" style="width:auto; padding:4px 8px; font-size:0.8rem;"><option value="transformers">OCR: ローカルAI (Qwen2.5-VL)</option><option value="tesseract">OCR: 高速テキスト (Tesseract)</option></select>
+                    <select id="ocr-engine" style="width:auto; padding:4px 8px; font-size:0.8rem;"><option value="transformers">OCR: ローカルAI</option><option value="tesseract">OCR: 高速テキスト (Tesseract)</option></select>
+                    <select id="ocr-model" title="レシート読み取りに使うAIモデル" style="width:auto; max-width:220px; padding:4px 8px; font-size:0.8rem;"></select>
                   </div>
                   <div id="f-image-preview" style="display:none; margin-top:8px;">
                     <img id="f-image-img" class="receipt-thumb" onclick="openImageModal(this.src)" />
@@ -1521,7 +1522,27 @@
       document.getElementById('s-cat').innerHTML = cats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
       document.getElementById('e-storage').innerHTML = '<option value="">すべて</option>' + stors.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
       document.getElementById('stk-cat').innerHTML = cats.map((c) => `<option value="${esc(c)}" ${c === '日用品' ? 'selected' : ''}>${esc(c)}</option>`).join('');
-      document.getElementById('ocr-engine').value = appSettings.ocrEngine || 'transformers';
+      const catalog = getFreeModelCatalog();
+      const activeMid = appSettings.ocrModelId || catalog[0]?.id || 'onnx-community/Qwen3.5-2B-ONNX';
+      const activeMeta = catalog.find((m) => m.id === activeMid);
+      const shortModelLabel = activeMeta ? activeMeta.id.split('/').pop() : activeMid.split('/').pop();
+      const ocrEngSel = document.getElementById('ocr-engine');
+      if (ocrEngSel) {
+        const tfOpt = [...ocrEngSel.options].find((o) => o.value === 'transformers');
+        if (tfOpt) tfOpt.textContent = `OCR: ローカルAI (${shortModelLabel})`;
+        ocrEngSel.value = appSettings.ocrEngine || 'transformers';
+      }
+      const ocrModSel = document.getElementById('ocr-model');
+      if (ocrModSel) {
+        ocrModSel.innerHTML = catalog.map((m) => `<option value="${esc(m.id)}">${esc(m.id.split('/').pop())} ${m.downloaded ? '[済]' : ''}</option>`).join('');
+        if (![...ocrModSel.options].some((o) => o.value === activeMid)) {
+          const opt = document.createElement('option');
+          opt.value = activeMid;
+          opt.textContent = activeMid.split('/').pop();
+          ocrModSel.appendChild(opt);
+        }
+        ocrModSel.value = activeMid;
+      }
       document.getElementById('ocr-auto-run').checked = Boolean(appSettings.ocrAutoRun);
     }
 
@@ -1899,10 +1920,10 @@
 
     async function runReceiptOCR() {
       if (!formImagePath) return showToast('先にレシート写真を添付してください');
-      const btn = document.getElementById('ocr-run-btn'), statusEl = document.getElementById('ocr-status'), rawBox = document.getElementById('ocr-raw-box'), engine = document.getElementById('ocr-engine').value;
+      const btn = document.getElementById('ocr-run-btn'), statusEl = document.getElementById('ocr-status'), rawBox = document.getElementById('ocr-raw-box'), engine = document.getElementById('ocr-engine').value, modelId = document.getElementById('ocr-model')?.value || appSettings.ocrModelId || '';
       btn.disabled = true; btn.textContent = '読み取り中...'; statusEl.style.display = 'block'; statusEl.textContent = 'レシート画像を解析中...'; rawBox.style.display = 'none';
       try {
-        const res = await apiFetch('/api/ocr', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ imagePath: formImagePath, engine }) });
+        const res = await apiFetch('/api/ocr', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ imagePath: formImagePath, engine, modelId }) });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'OCRに失敗しました');
         if (data.date) document.getElementById('f-date').value = data.date;
