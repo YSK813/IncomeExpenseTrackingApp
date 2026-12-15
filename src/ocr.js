@@ -1,3 +1,4 @@
+// === ocr.js ===
 const fs = require('fs');
 const path = require('path');
 const { createWorker } = require('tesseract.js');
@@ -11,6 +12,70 @@ const PAYMENT_METHODS = [
   '現金', 'クレジットカード', 'PayPay・QR決済', '電子マネー・交通系IC', 'デビットカード', 'ポイント・商品券', '口座振替', 'その他'
 ];
 
+// 無料で利用できるオープン重み・オープンソースONNXモデルカタログ（Linux CPU/GPU対応）
+const FREE_MODEL_CATALOG = [
+  {
+    id: 'onnx-community/Qwen3.5-2B-ONNX',
+    name: 'Qwen3.5 2B ONNX（おすすめ・バランス型）',
+    tier: 'バランス・推奨',
+    license: 'Apache 2.0（無料）',
+    approxSize: '約1.8〜2.5GB',
+    recommendedRam: '4GB以上',
+    summary: 'Qwen2.5-VLの後継世代にあたるマルチモーダルモデル。現行より軽量で推論が速く、日本語レシートの品目・金額抽出とJSON出力の安定性に優れます。',
+    strengths: ['日本語OCRとJSON構造化が高精度', 'Linux CPUでも比較的軽快に動作', '汎用レシート〜献立生成まで万能']
+  },
+  {
+    id: 'onnx-community/Qwen3-VL-4B-Instruct-ONNX',
+    name: 'Qwen3-VL 4B Instruct ONNX（高精度・長文レシート向け）',
+    tier: '高精度',
+    license: 'Apache 2.0（無料）',
+    approxSize: '約3.0〜4.2GB',
+    recommendedRam: '8GB以上',
+    summary: '細かい印字・傾き・複数税率や割引が混在する長いレシートの認識精度を重視した4Bモデル。献立提案の文章表現もより自然です。',
+    strengths: ['細かい文字・長いレシートの読取精度が高い', '複雑なレシート構造の理解に強い', 'メモリ8GB以上・GPU環境と好相性']
+  },
+  {
+    id: 'onnx-community/Qwen2.5-VL-3B-Instruct-ONNX',
+    name: 'Qwen2.5-VL 3B Instruct ONNX（標準ベースライン）',
+    tier: '標準',
+    license: 'Apache 2.0（無料）',
+    approxSize: '約2.3〜3.2GB',
+    recommendedRam: '6GB以上',
+    summary: '実績のある3Bマルチモーダルモデル。日本語のレシート読み取りとJSON整形に対応し、標準的なLinux環境で安定した動作を見込めます。',
+    strengths: ['実績ある3B構成で安定性が高い', '日本語レシート項目抽出に対応', '標準的なPC・サーバー向け']
+  },
+  {
+    id: 'onnx-community/Qwen3.5-0.8B-ONNX',
+    name: 'Qwen3.5 0.8B ONNX（超軽量・高速動作向け）',
+    tier: '超軽量・高速',
+    license: 'Apache 2.0（無料）',
+    approxSize: '約0.7〜1.2GB',
+    recommendedRam: '2〜4GB以上',
+    summary: '0.8Bパラメータの超軽量モデル。ダウンロード容量とメモリ使用量を最小限に抑えられ、低スペックLinuxやCPU環境でも素早く応答します。',
+    strengths: ['ダウンロード容量・メモリ消費が最小クラス', '低スペックLinux・CPU環境で高速', '印字がはっきりしたレシートに最適']
+  },
+  {
+    id: 'onnx-community/Qwen3-VL-2B-Instruct-ONNX',
+    name: 'Qwen3-VL 2B Instruct ONNX（軽量・多言語OCR強化）',
+    tier: '軽量・OCR強化',
+    license: 'Apache 2.0（無料）',
+    approxSize: '約1.6〜2.4GB',
+    recommendedRam: '4GB以上',
+    summary: 'OCR能力を強化した2Bマルチモーダルモデル。省メモリでありながら文字認識と表・明細の対応付けをバランスよくこなします。',
+    strengths: ['省メモリとOCR認識力の両立', '明細行と金額の対応付けがしやすい', '中規模Linuxサーバーに適合']
+  },
+  {
+    id: 'onnx-community/gemma-3-4b-it-ONNX',
+    name: 'Gemma 3 4B IT ONNX（自然文・献立提案向け）',
+    tier: '自然文・献立特化',
+    license: 'Gemma Terms（無料利用可）',
+    approxSize: '約3.0〜4.2GB',
+    recommendedRam: '8GB以上',
+    summary: 'GoogleのGemma 3（4B）画像対応モデル。献立候補や家計アドバイスの自然な日本語生成に強みがあります。',
+    strengths: ['自然な日本語文章・献立提案が得意', '画像＋テキストのマルチモーダル対応', 'メモリ8GB以上の環境向け']
+  }
+];
+
 const MODELS_CACHE_DIR = path.resolve(__dirname, 'models');
 const TESSDATA_CACHE_DIR = path.resolve(__dirname, 'tessdata');
 
@@ -18,6 +83,8 @@ let tfProcessor = null;
 let tfModel = null;
 let tfLoadedKey = null;
 let tfLoadingPromise = null;
+let activeModelOverride = '';
+let activeDeviceOverride = '';
 let lastLoadError = '';
 let tesseractWorker = null;
 let inferenceQueue = Promise.resolve();
@@ -60,13 +127,43 @@ function clampAmount(val, min = 0, max = 100000000, fallback = 0) {
   return Math.min(max, Math.max(min, n));
 }
 
+function isAllowedModelId(modelId) {
+  const clean = safeCleanText(modelId, 120);
+  if (!clean) return false;
+  if (FREE_MODEL_CATALOG.some((m) => m.id === clean)) return true;
+  return ['onnx-community/', 'Xenova/'].some((prefix) => clean.startsWith(prefix));
+}
+
+function configureModelRuntime({ modelId = '', device = '' } = {}) {
+  let changed = false;
+  if (typeof modelId === 'string' && modelId.trim()) {
+    const cleanId = safeCleanText(modelId, 120);
+    if (isAllowedModelId(cleanId) && cleanId !== activeModelOverride) {
+      activeModelOverride = cleanId;
+      changed = true;
+    }
+  }
+  if (typeof device === 'string' && device.trim()) {
+    const cleanDev = safeCleanText(device, 20);
+    if (['cpu', 'webgpu', 'cuda', 'dml'].includes(cleanDev) && cleanDev !== activeDeviceOverride) {
+      activeDeviceOverride = cleanDev;
+      changed = true;
+    }
+  }
+  if (changed && !tfLoadingPromise) {
+    tfProcessor = null;
+    tfModel = null;
+    tfLoadedKey = null;
+  }
+  return resolveModelConfig();
+}
+
 function resolveModelConfig() {
-  const allowedModelPrefixes = ['onnx-community/', 'Xenova/'];
-  const rawModelId = safeCleanText(process.env.LOCAL_ONNX_MODEL || 'onnx-community/Qwen2.5-VL-3B-Instruct-ONNX', 120);
-  const modelId = allowedModelPrefixes.some((p) => rawModelId.startsWith(p))
-    ? rawModelId
+  const rawModelId = activeModelOverride || process.env.LOCAL_ONNX_MODEL || 'onnx-community/Qwen2.5-VL-3B-Instruct-ONNX';
+  const modelId = isAllowedModelId(rawModelId)
+    ? safeCleanText(rawModelId, 120)
     : 'onnx-community/Qwen2.5-VL-3B-Instruct-ONNX';
-  const rawDevice = safeCleanText(process.env.LOCAL_ONNX_DEVICE || 'cpu', 20);
+  const rawDevice = activeDeviceOverride || process.env.LOCAL_ONNX_DEVICE || 'cpu';
   const device = ['cpu', 'webgpu', 'cuda', 'dml'].includes(rawDevice) ? rawDevice : 'cpu';
   return { modelId, device, cacheKey: `${modelId}::${device}` };
 }
@@ -87,11 +184,29 @@ function getDirSizeMB(dirPath) {
   return Number((total / (1024 * 1024)).toFixed(1));
 }
 
+function getModelCacheStatusList() {
+  return FREE_MODEL_CATALOG.map((meta) => {
+    const parts = meta.id.split('/');
+    const localDir = parts.length === 2 ? path.join(MODELS_CACHE_DIR, parts[0], parts[1]) : path.join(MODELS_CACHE_DIR, meta.id);
+    const hasCache = fs.existsSync(localDir) && getDirSizeMB(localDir) > 5;
+    const sizeMB = hasCache ? getDirSizeMB(localDir) : 0;
+    return {
+      ...meta,
+      downloaded: hasCache,
+      sizeMB
+    };
+  });
+}
+
 function getOcrEngineStatus() {
   const { modelId, device, cacheKey } = resolveModelConfig();
+  const catalog = getModelCacheStatusList();
+  const activeMeta = catalog.find((m) => m.id === modelId) || null;
   return {
     modelId,
     device,
+    activeMeta,
+    catalog,
     transformersLoaded: Boolean(tfModel && tfProcessor && tfLoadedKey === cacheKey),
     transformersLoading: Boolean(tfLoadingPromise),
     tesseractLoaded: Boolean(tesseractWorker),
@@ -101,7 +216,8 @@ function getOcrEngineStatus() {
   };
 }
 
-async function getTransformersEngine() {
+async function getTransformersEngine(explicitModelId = '') {
+  if (explicitModelId) configureModelRuntime({ modelId: explicitModelId });
   const { modelId, device, cacheKey } = resolveModelConfig();
   if (tfModel && tfProcessor && tfLoadedKey === cacheKey) {
     return { processor: tfProcessor, model: tfModel, modelId };
@@ -134,7 +250,7 @@ async function getTransformersEngine() {
   return tfLoadingPromise;
 }
 
-async function preloadOcrEngine(engine = 'transformers') {
+async function preloadOcrEngine(engine = 'transformers', modelId = '') {
   if (engine === 'tesseract') {
     if (!tesseractWorker) {
       fs.mkdirSync(TESSDATA_CACHE_DIR, { recursive: true });
@@ -142,7 +258,7 @@ async function preloadOcrEngine(engine = 'transformers') {
     }
     return getOcrEngineStatus();
   }
-  await getTransformersEngine();
+  await getTransformersEngine(modelId);
   return getOcrEngineStatus();
 }
 
@@ -213,7 +329,7 @@ function normalizeParsedData(parsed, engineName, rawText = '', activeCategories 
 
 async function runTransformersInference(filePath, options = {}) {
   const { RawImage } = await import('@huggingface/transformers');
-  const { processor, model, modelId } = await getTransformersEngine();
+  const { processor, model, modelId } = await getTransformersEngine(options.modelId || '');
   const activeCategories = Array.isArray(options.categories) && options.categories.length > 0 ? options.categories : CATEGORIES;
   const activePayments = Array.isArray(options.paymentMethods) && options.paymentMethods.length > 0 ? options.paymentMethods : PAYMENT_METHODS;
 
@@ -439,7 +555,7 @@ ${condLines.length > 0 ? `条件:\n${condLines.join('\n')}\n` : ''}{
         if (match) {
           const parsed = JSON.parse(match[0]);
           const validMenus = sanitizeMenuList(parsed.menus);
-          if (validMenus.length > 0) return { source: 'ローカルAI (Qwen2.5-VL)', menus: validMenus };
+          if (validMenus.length > 0) return { source: `ローカルAI (${modelId || 'ONNX'})`, menus: validMenus };
         }
         return null;
       });
@@ -588,5 +704,7 @@ module.exports = {
   generateMenuCandidates,
   diagnoseHousehold,
   getOcrEngineStatus,
-  preloadOcrEngine
+  preloadOcrEngine,
+  configureModelRuntime,
+  FREE_MODEL_CATALOG
 };

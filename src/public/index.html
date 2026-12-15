@@ -971,17 +971,37 @@
         </div>
         <div id="apane-ocr" class="admin-pane">
           <div class="sub-panel">
-            <div class="sub-panel-title"><span>🤖 ローカルOCRモデルの準備状況・事前ロード</span></div>
+            <div class="sub-panel-title"><span>🤖 ローカルOCRエンジン・モデルの準備状況</span></div>
             <div id="adm-ocr-status-box" style="font-size:0.82rem; margin-bottom:8px;">確認中...</div>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button type="button" class="btn btn-primary btn-sm" id="adm-ocr-preload-ai" onclick="preloadAdminOcr('transformers')">Qwen2.5-VL を事前ロード</button>
+              <button type="button" class="btn btn-primary btn-sm" id="adm-ocr-preload-ai" onclick="preloadAdminOcr('transformers')">選択中AIモデルをロード</button>
               <button type="button" class="btn btn-outline btn-sm" id="adm-ocr-preload-tess" onclick="preloadAdminOcr('tesseract')">Tesseract を事前ロード</button>
             </div>
           </div>
-          <div style="margin-bottom:10px;"><label>既定のOCRエンジン</label><select id="adm-ocr-engine"><option value="transformers">ローカルAI (Qwen2.5-VL・高精度構造化)</option><option value="tesseract">高速テキスト認識 (Tesseract・軽量)</option></select></div>
+
+          <div class="sub-panel" style="border-color:#93c5fd;">
+            <div class="sub-panel-title">
+              <span>📥 無料AIモデル ダウンロード専用パネル（Linux対応・オープン重み）</span>
+              <span class="badge badge-ok">すべて無料利用可</span>
+            </div>
+            <p style="font-size:0.78rem; color:var(--muted); margin:0 0 8px;">プルダウンからモデルを選ぶと、特徴・容量・推奨メモリが表示されます。「ダウンロード＆利用開始」を押すとサーバーへ無料ダウンロードしてすぐに利用できます。</p>
+            <div style="margin-bottom:8px;">
+              <label for="adm-model-download-select">ダウンロードする無料AIモデルを選択</label>
+              <select id="adm-model-download-select" onchange="renderSelectedModelFeatureCard()"></select>
+            </div>
+            <div id="adm-model-feature-card" class="sub-panel" style="margin-bottom:8px; font-size:0.82rem;"></div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+              <button type="button" class="btn btn-success btn-sm" id="adm-model-download-btn" onclick="downloadAndActivateSelectedModel()">⬇️ ダウンロード＆利用開始</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="useSelectedModelOnly()">このモデルを切替選択</button>
+            </div>
+            <div id="adm-model-download-progress" style="display:none; margin-top:8px; font-size:0.82rem; font-weight:700; color:var(--primary);"></div>
+          </div>
+
+          <div style="margin-bottom:10px;"><label>既定のOCRエンジン</label><select id="adm-ocr-engine"><option value="transformers">ローカルAI (ONNX マルチモーダル)</option><option value="tesseract">高速テキスト認識 (Tesseract・軽量)</option></select></div>
+          <div style="margin-bottom:10px;"><label for="adm-ocr-model-select">利用するローカルAIモデル（プルダウン切替）</label><select id="adm-ocr-model-select" onchange="onChangeAdminModelSelect(this.value)"></select></div>
           <div style="margin-bottom:10px;"><label>OCR解析時の最大画像サイズ（長辺px）</label><select id="adm-ocr-maxside"><option value="960">960px（高速・省メモリ）</option><option value="1260">1260px（標準バランス）</option><option value="1680">1680px（高精細・小さい文字向け）</option></select></div>
           <div style="margin-bottom:12px;"><label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--text);"><input type="checkbox" id="adm-ocr-autorun" style="width:auto;" />レシート写真アップロード後に自動でOCR読み取りを開始する</label></div>
-          <button type="button" class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">OCR設定を保存</button>
+          <button type="button" class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">OCR・モデル設定を保存</button>
         </div>
         <div id="apane-system" class="admin-pane">
           <div id="adm-sys-stats" class="summary-grid" style="margin-bottom:10px;"></div>
@@ -1181,7 +1201,7 @@
     }, 60000);
 
     function getCookieValue(name) {
-      const match = document.cookie.split(';').map((c) => c.trim()).find((c) => c.startsWith(`${name}=`));
+            const match = document.cookie.split(';').map((c) => c.trim()).find((c) => c.startsWith(`${name}=`));
       if (!match) return '';
       try { return decodeURIComponent(match.slice(name.length + 1)); } catch { return match.slice(name.length + 1); }
     }
@@ -2304,7 +2324,7 @@
     }
 
     async function archiveFinishedExpiryItems() {
-      if (!(await showConfirmDialog('消費済み・廃棄済みの期限管理明細を削除して一覧を整理しますか？（レシートの支出合計や統計には影響しません）', '期限履歴の整理', '整理する'))) return;
+            if (!(await showConfirmDialog('消費済み・廃棄済みの期限管理明細を削除して一覧を整理しますか？（レシートの支出合計や統計には影響しません）', '期限履歴の整理', '整理する'))) return;
       const res = await apiFetch('/api/items/archive-finished', { method: 'POST' });
       const json = await res.json();
       if (res.ok) showToast(`${json.deleted} 件の完了済み明細を整理しました`);
@@ -2940,12 +2960,168 @@
       renderAdminForm(); await loadAuditLogs();
     }
 
+    function getFreeModelCatalog() {
+      if (adminDraft?.ocrStatus?.catalog && Array.isArray(adminDraft.ocrStatus.catalog) && adminDraft.ocrStatus.catalog.length > 0) {
+        return adminDraft.ocrStatus.catalog;
+      }
+      if (Array.isArray(appSettings.modelCatalog) && appSettings.modelCatalog.length > 0) {
+        return appSettings.modelCatalog;
+      }
+      return [
+        {
+          id: 'onnx-community/Qwen3.5-2B-ONNX',
+          name: 'Qwen3.5 2B ONNX（おすすめ・バランス型）',
+          tier: 'バランス・推奨',
+          license: 'Apache 2.0（無料）',
+          approxSize: '約1.8〜2.5GB',
+          recommendedRam: '4GB以上',
+          summary: 'Qwen2.5-VLの後継世代にあたるマルチモーダルモデル。現行より軽量で推論が速く、日本語レシートの品目・金額抽出とJSON出力の安定性に優れます。',
+          strengths: ['日本語OCRとJSON構造化が高精度', 'Linux CPUでも比較的軽快に動作', '汎用レシート〜献立生成まで万能']
+        },
+        {
+          id: 'onnx-community/Qwen3-VL-4B-Instruct-ONNX',
+          name: 'Qwen3-VL 4B Instruct ONNX（高精度・長文レシート向け）',
+          tier: '高精度',
+          license: 'Apache 2.0（無料）',
+          approxSize: '約3.0〜4.2GB',
+          recommendedRam: '8GB以上',
+          summary: '細かい印字・傾き・複数税率や割引が混在する長いレシートの認識精度を重視した4Bモデル。献立提案の文章表現もより自然です。',
+          strengths: ['細かい文字・長いレシートの読取精度が高い', '複雑なレシート構造の理解に強い', 'メモリ8GB以上・GPU環境と好相性']
+        },
+        {
+          id: 'onnx-community/Qwen2.5-VL-3B-Instruct-ONNX',
+          name: 'Qwen2.5-VL 3B Instruct ONNX（標準ベースライン）',
+          tier: '標準',
+          license: 'Apache 2.0（無料）',
+          approxSize: '約2.3〜3.2GB',
+          recommendedRam: '6GB以上',
+          summary: '実績のある3Bマルチモーダルモデル。日本語のレシート読み取りとJSON整形に対応し、標準的なLinux環境で安定した動作を見込めます。',
+          strengths: ['実績ある3B構成で安定性が高い', '日本語レシート項目抽出に対応', '標準的なPC・サーバー向け']
+        },
+        {
+          id: 'onnx-community/Qwen3.5-0.8B-ONNX',
+          name: 'Qwen3.5 0.8B ONNX（超軽量・高速動作向け）',
+          tier: '超軽量・高速',
+          license: 'Apache 2.0（無料）',
+          approxSize: '約0.7〜1.2GB',
+          recommendedRam: '2〜4GB以上',
+          summary: '0.8Bパラメータの超軽量モデル。ダウンロード容量とメモリ使用量を最小限に抑えられ、低スペックLinuxやCPU環境でも素早く応答します。',
+          strengths: ['ダウンロード容量・メモリ消費が最小クラス', '低スペックLinux・CPU環境で高速', '印字がはっきりしたレシートに最適']
+        },
+        {
+          id: 'onnx-community/Qwen3-VL-2B-Instruct-ONNX',
+          name: 'Qwen3-VL 2B Instruct ONNX（軽量・多言語OCR強化）',
+          tier: '軽量・OCR強化',
+          license: 'Apache 2.0（無料）',
+          approxSize: '約1.6〜2.4GB',
+          recommendedRam: '4GB以上',
+          summary: 'OCR能力を強化した2Bマルチモーダルモデル。省メモリでありながら文字認識と表・明細の対応付けをバランスよくこなします。',
+          strengths: ['省メモリとOCR認識力の両立', '明細行と金額の対応付けがしやすい', '中規模Linuxサーバーに適合']
+        },
+        {
+          id: 'onnx-community/gemma-3-4b-it-ONNX',
+          name: 'Gemma 3 4B IT ONNX（自然文・献立提案向け）',
+          tier: '自然文・献立特化',
+          license: 'Gemma Terms（無料利用可）',
+          approxSize: '約3.0〜4.2GB',
+          recommendedRam: '8GB以上',
+          summary: 'GoogleのGemma 3（4B）画像対応モデル。献立候補や家計アドバイスの自然な日本語生成に強みがあります。',
+          strengths: ['自然な日本語文章・献立提案が得意', '画像＋テキストのマルチモーダル対応', 'メモリ8GB以上の環境向け']
+        }
+      ];
+    }
+
+    function renderSelectedModelFeatureCard() {
+      const sel = document.getElementById('adm-model-download-select');
+      const card = document.getElementById('adm-model-feature-card');
+      if (!sel || !card) return;
+      const catalog = getFreeModelCatalog();
+      const meta = catalog.find((m) => m.id === sel.value) || catalog[0];
+      if (!meta) return;
+      const dlBadge = meta.downloaded
+        ? `<span class="badge badge-ok">ダウンロード済 (${meta.sizeMB || 0} MB)</span>`
+        : '<span class="badge badge-gray">未ダウンロード</span>';
+      card.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+          <strong>${esc(meta.name)}</strong>
+          <div>${dlBadge} <span class="badge badge-blue">${esc(meta.tier)}</span></div>
+        </div>
+        <div style="color:var(--muted); font-size:0.76rem; margin-bottom:6px;">
+          モデルID: <code>${esc(meta.id)}</code> ／ 容量目安: <strong>${esc(meta.approxSize)}</strong> ／ 推奨メモリ: <strong>${esc(meta.recommendedRam)}</strong> ／ ライセンス: <strong>${esc(meta.license)}</strong>
+        </div>
+        <div style="margin-bottom:6px;">${esc(meta.summary)}</div>
+        <div style="display:flex; gap:4px; flex-wrap:wrap;">
+          ${(meta.strengths || []).map((st) => `<span class="badge badge-gray">✓ ${esc(st)}</span>`).join('')}
+        </div>
+      `;
+    }
+
+    function onChangeAdminModelSelect(modelId) {
+      if (!adminDraft || !modelId) return;
+      adminDraft.ocrModelId = modelId;
+      const dlSel = document.getElementById('adm-model-download-select');
+      if (dlSel && dlSel.value !== modelId) {
+        dlSel.value = modelId;
+        renderSelectedModelFeatureCard();
+      }
+    }
+
+    function useSelectedModelOnly() {
+      const dlSel = document.getElementById('adm-model-download-select');
+      const useSel = document.getElementById('adm-ocr-model-select');
+      if (!dlSel || !useSel || !adminDraft) return;
+      useSel.value = dlSel.value;
+      adminDraft.ocrModelId = dlSel.value;
+      showToast('利用モデルを選択状態にしました（「OCR・モデル設定を保存」で確定）');
+    }
+
+    async function downloadAndActivateSelectedModel() {
+      const dlSel = document.getElementById('adm-model-download-select');
+      const modelId = dlSel?.value || adminDraft?.ocrModelId || 'onnx-community/Qwen3.5-2B-ONNX';
+      const btn = document.getElementById('adm-model-download-btn');
+      const progEl = document.getElementById('adm-model-download-progress');
+      if (btn) btn.disabled = true;
+      if (progEl) {
+        progEl.style.display = 'block';
+        progEl.textContent = `⬇️ 無料モデル「${modelId}」をダウンロード＆準備中です（初回は数分かかる場合があります）...`;
+      }
+      try {
+        await apiFetch('/api/admin/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ocrEngine: 'transformers', ocrModelId: modelId })
+        });
+        const res = await apiFetch('/api/admin/ocr/preload', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ engine: 'transformers', modelId })
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'ダウンロードに失敗しました');
+        if (adminDraft) {
+          adminDraft.ocrEngine = 'transformers';
+          adminDraft.ocrModelId = modelId;
+          adminDraft.ocrStatus = json.status;
+        }
+        await loadSettings();
+        renderAdminForm();
+        if (progEl) progEl.textContent = `✅ 「${modelId}」のダウンロードが完了し、利用可能になりました！`;
+        showToast(`モデル「${modelId}」をダウンロードして有効化しました`);
+      } catch (err) {
+        if (progEl) progEl.textContent = `❌ ダウンロードエラー: ${err.message}`;
+        showToast('モデルのダウンロードに失敗しました');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     async function preloadAdminOcr(engine) {
       const btnAi = document.getElementById('adm-ocr-preload-ai'), btnTess = document.getElementById('adm-ocr-preload-tess'), box = document.getElementById('adm-ocr-status-box');
+      const modelId = document.getElementById('adm-ocr-model-select')?.value || adminDraft?.ocrModelId || '';
       if (btnAi) btnAi.disabled = true; if (btnTess) btnTess.disabled = true;
-      if (box) box.textContent = `${engine} モデルをロード中です（初回は数分かかる場合があります）...`;
+      if (box) box.textContent = `${engine} (${modelId || '既定'}) をロード中です（初回は数分かかる場合があります）...`;
       try {
-        const res = await apiFetch('/api/admin/ocr/preload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ engine }) });
+        const res = await apiFetch('/api/admin/ocr/preload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ engine, modelId }) });
         const json = await res.json();
         if (!res.ok) throw new Error(json.error || 'ロード失敗');
         if (adminDraft) adminDraft.ocrStatus = json.status;
@@ -3120,6 +3296,26 @@
           <div style="margin-top:4px;">Tesseract: ${ocrSt.tesseractLoaded ? '<span class="badge badge-ok">準備完了</span>' : '<span class="badge badge-gray">未ロード</span>'}（キャッシュ: ${ocrSt.tessdataCacheMB ?? 0} MB）</div>
         `;
       }
+      const catalog = getFreeModelCatalog();
+      const activeMid = adminDraft.ocrModelId || ocrSt.modelId || catalog[0]?.id || 'onnx-community/Qwen3.5-2B-ONNX';
+      const useModelSel = document.getElementById('adm-ocr-model-select');
+      const dlModelSel = document.getElementById('adm-model-download-select');
+      const modelOptsHtml = catalog.map((m) => `<option value="${esc(m.id)}">${esc(m.name)} ${m.downloaded ? '[済]' : '[未DL]'}</option>`).join('');
+      if (useModelSel) {
+        useModelSel.innerHTML = modelOptsHtml;
+        if (![...useModelSel.options].some((o) => o.value === activeMid)) {
+          const extra = document.createElement('option');
+          extra.value = activeMid;
+          extra.textContent = `${activeMid}（カスタム）`;
+          useModelSel.appendChild(extra);
+        }
+        useModelSel.value = activeMid;
+      }
+      if (dlModelSel) {
+        dlModelSel.innerHTML = modelOptsHtml;
+        dlModelSel.value = catalog.some((m) => m.id === activeMid) ? activeMid : catalog[0]?.id;
+        renderSelectedModelFeatureCard();
+      }
       document.getElementById('adm-ocr-engine').value = adminDraft.ocrEngine || 'transformers'; document.getElementById('adm-ocr-maxside').value = String(adminDraft.ocrMaxSide || 1260); document.getElementById('adm-ocr-autorun').checked = Boolean(adminDraft.ocrAutoRun);
 
       const st = adminDraft.stats || {}; document.getElementById('adm-sys-stats').innerHTML = `<div class="stat-card"><div class="label">レシート / 収入</div><div class="val">${st.receiptCount ?? 0} / ${st.incomeCount ?? 0}</div></div><div class="stat-card"><div class="label">バックアップ (${st.backupFileCount ?? 0}/${st.backupMaxFiles ?? 20})</div><div class="val">${st.backupTotalKB ?? 0} KB</div></div><div class="stat-card"><div class="label">SQLite DB / RSS</div><div class="val">${st.dbSizeKB ?? 0} KB / ${st.rssMB ?? 0} MB</div></div><div class="stat-card"><div class="label">画像保存容量</div><div class="val">${st.uploadSizeMB ?? '0.00'} MB</div></div>`;
@@ -3153,7 +3349,7 @@
     async function saveAdminSettings() {
       if (!adminDraft) return;
       for (const u of adminDraft.users || []) { if (!u.name || !u.name.trim()) return showToast('アカウント名が空のユーザーがあります'); if (u.password && u.password.trim().length < minPasswordLength) return showToast(`ユーザー「${u.name}」の新しいパスワードは${minPasswordLength}文字以上にしてください`); }
-      const res = await apiFetch('/api/admin/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ users: adminDraft.users, payers: adminDraft.payers, defaultPayer: document.getElementById('adm-def-payer').value, storages: adminDraft.storages, categories: adminDraft.categories, incomeCategories: adminDraft.incomeCategories, paymentMethods: adminDraft.paymentMethods, defaultPayment: document.getElementById('adm-def-payment').value, defaultTaxType: document.getElementById('adm-def-tax').value, autoUpdateBarcodeOnSave: document.getElementById('adm-auto-barcode').checked, ocrEngine: document.getElementById('adm-ocr-engine').value, ocrMaxSide: Number(document.getElementById('adm-ocr-maxside').value) || 1260, ocrAutoRun: document.getElementById('adm-ocr-autorun').checked }) });
+      const res = await apiFetch('/api/admin/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ users: adminDraft.users, payers: adminDraft.payers, defaultPayer: document.getElementById('adm-def-payer').value, storages: adminDraft.storages, categories: adminDraft.categories, incomeCategories: adminDraft.incomeCategories, paymentMethods: adminDraft.paymentMethods, defaultPayment: document.getElementById('adm-def-payment').value, defaultTaxType: document.getElementById('adm-def-tax').value, autoUpdateBarcodeOnSave: document.getElementById('adm-auto-barcode').checked, ocrEngine: document.getElementById('adm-ocr-engine').value, ocrModelId: document.getElementById('adm-ocr-model-select')?.value || adminDraft.ocrModelId || '', ocrMaxSide: Number(document.getElementById('adm-ocr-maxside').value) || 1260, ocrAutoRun: document.getElementById('adm-ocr-autorun').checked }) });
       const json = await res.json(); if (!res.ok) return showToast(json.error || '設定の保存に失敗しました');
       await loadSettings(); await loadAdminDetails(); renderAll(); showToast('設定を保存しました');
     }

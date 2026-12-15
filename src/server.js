@@ -13,7 +13,9 @@ const {
   generateMenuCandidates,
   diagnoseHousehold,
   getOcrEngineStatus,
-  preloadOcrEngine
+  preloadOcrEngine,
+  configureModelRuntime,
+  FREE_MODEL_CATALOG
 } = require('./ocr');
 
 const app = express();
@@ -409,6 +411,17 @@ ensureColumns('recurring_incomes', [['user_id', "TEXT DEFAULT 'default'"]]);
 ensureColumns('user_settings', [['settings_json', "TEXT DEFAULT '{}'"], ['value_json', "TEXT DEFAULT '{}'"]]);
 ensureColumns('user_profiles', [['token_version', 'INTEGER DEFAULT 1']]);
 
+ensureColumns('receipts', [['created_at', "TEXT DEFAULT '2026-01-01 00:00:00'"]]);
+ensureColumns('incomes', [['created_at', "TEXT DEFAULT '2026-01-01 00:00:00'"]]);
+ensureColumns('shopping_list', [['created_at', "TEXT DEFAULT '2026-01-01 00:00:00'"]]);
+ensureColumns('stock_items', [['created_at', "TEXT DEFAULT '2026-01-01 00:00:00'"]]);
+ensureColumns('savings_goals', [['created_at', "TEXT DEFAULT '2026-01-01 00:00:00'"]]);
+ensureColumns('wallets', [['created_at', "TEXT DEFAULT '2026-01-01 00:00:00'"]]);
+ensureColumns('subscriptions', [['created_at', "TEXT DEFAULT '2026-01-01 00:00:00'"]]);
+ensureColumns('calendar_notes', [['created_at', "TEXT DEFAULT '2026-01-01 00:00:00'"]]);
+ensureColumns('split_settlements', [['created_at', "TEXT DEFAULT '2026-01-01 00:00:00'"]]);
+
+
 try {
   db.exec(`
     UPDATE user_settings
@@ -770,6 +783,7 @@ const DEFAULT_SETTINGS = {
   users: [{ id: 'default', name: 'メインユーザー', role: 'member', suspended: false, pwChangedAt: '', password: ENV_APP_PASSWORD }],
   ...DEFAULT_USER_PREFS,
   ocrEngine: 'transformers',
+  ocrModelId: FREE_MODEL_CATALOG[0].id,
   ocrMaxSide: Number(process.env.OCR_MAX_IMAGE_SIDE || 1260),
   ocrAutoRun: true
 };
@@ -781,7 +795,9 @@ function getAppSettings() {
     if (!isSafeObjectKey(r.key)) continue;
     try { stored[r.key] = JSON.parse(r.value); } catch { stored[r.key] = r.value; }
   }
-  return { ...DEFAULT_SETTINGS, ...stored };
+  const merged = { ...DEFAULT_SETTINGS, ...stored };
+  if (merged.ocrModelId) configureModelRuntime({ modelId: merged.ocrModelId });
+  return merged;
 }
 
 function saveAppSettings(partial) {
@@ -1160,6 +1176,8 @@ function getPublicSettings(req = null) {
     weakCredentialsWarning: hasWeakDefaultCredentials(),
     ...uPrefs,
     ocrEngine: s.ocrEngine,
+    ocrModelId: s.ocrModelId || FREE_MODEL_CATALOG[0].id,
+    modelCatalog: FREE_MODEL_CATALOG,
     ocrMaxSide: Number(s.ocrMaxSide) || 1260,
     ocrAutoRun: Boolean(s.ocrAutoRun)
   };
@@ -1712,11 +1730,17 @@ app.post('/api/admin/vacuum', requireAdmin, (req, res) => {
 app.post('/api/admin/ocr/preload', requireAdmin, heavyAiLimiter, async (req, res) => {
   try {
     const engine = req.body?.engine === 'tesseract' ? 'tesseract' : 'transformers';
-    const status = await withTimeout(preloadOcrEngine(engine), Math.max(OCR_TIMEOUT_MS, 300000), 'OCRエンジン事前ロード');
-    writeAuditLog(req, 'OCR_PRELOAD', `エンジン=${engine}`);
+    const reqModelId = cleanStr(req.body?.modelId || '', 120);
+    if (reqModelId && engine === 'transformers') {
+      configureModelRuntime({ modelId: reqModelId });
+      const curS = getAppSettings();
+      saveAppSettings({ ...curS, ocrModelId: reqModelId });
+    }
+    const status = await withTimeout(preloadOcrEngine(engine, reqModelId), Math.max(OCR_TIMEOUT_MS, 600000), 'AIモデルダウンロード・ロード');
+    writeAuditLog(req, 'OCR_PRELOAD', `エンジン=${engine} モデル=${reqModelId || status.modelId}`);
     res.json({ ok: true, status });
   } catch (err) {
-    res.status(500).json({ error: err.message || 'OCR事前ロードに失敗しました' });
+    res.status(500).json({ error: err.message || 'AIモデルダウンロード・ロードに失敗しました' });
   }
 });
 
@@ -1789,6 +1813,13 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
   Object.assign(updates, sanitizeUserPrefsPayload(body, null));
 
   if (body.ocrEngine === 'transformers' || body.ocrEngine === 'tesseract') updates.ocrEngine = body.ocrEngine;
+  if (typeof body.ocrModelId === 'string' && body.ocrModelId.trim()) {
+    const cleanMid = cleanStr(body.ocrModelId, 120);
+    if (FREE_MODEL_CATALOG.some((m) => m.id === cleanMid) || cleanMid.startsWith('onnx-community/') || cleanMid.startsWith('Xenova/')) {
+      updates.ocrModelId = cleanMid;
+      configureModelRuntime({ modelId: cleanMid });
+    }
+  }
   if (body.ocrMaxSide !== undefined) updates.ocrMaxSide = clampInt(body.ocrMaxSide, 480, 2400, 1260);
   if (typeof body.ocrAutoRun === 'boolean') updates.ocrAutoRun = body.ocrAutoRun;
 
@@ -2552,7 +2583,8 @@ app.post('/api/ocr', requireAuth, heavyAiLimiter, async (req, res) => {
     const targetEngine = ['transformers', 'tesseract'].includes(engine) ? engine : s.ocrEngine;
     const knownStores = db.prepare('SELECT DISTINCT store FROM receipts WHERE user_id = ?').all(userId).map((r) => r.store).filter(Boolean);
     const knownItems = db.prepare('SELECT DISTINCT i.name FROM items i INNER JOIN receipts r ON i.receipt_id = r.id WHERE r.user_id = ?').all(userId).map((r) => r.name).filter(Boolean);
-    const result = await withTimeout(recognizeReceipt(ocrInputPath, targetEngine, { maxSide: Number(s.ocrMaxSide) || 1260, categories: uPrefs.categories, paymentMethods: uPrefs.paymentMethods, knownStores, knownItems }), OCR_TIMEOUT_MS, 'OCR解析');
+    const activeModelId = cleanStr(s.ocrModelId || FREE_MODEL_CATALOG[0].id, 120);
+    const result = await withTimeout(recognizeReceipt(ocrInputPath, targetEngine, { modelId: activeModelId, maxSide: Number(s.ocrMaxSide) || 1260, categories: uPrefs.categories, paymentMethods: uPrefs.paymentMethods, knownStores, knownItems }), OCR_TIMEOUT_MS, 'OCR解析');
     if (tempOcrFile) { try { fs.unlinkSync(tempOcrFile); } catch {} }
     res.json(result);
   } catch (err) {
