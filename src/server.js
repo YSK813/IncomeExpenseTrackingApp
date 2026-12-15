@@ -37,6 +37,10 @@ const PASSWORD_HISTORY_LIMIT = Math.max(0, Math.min(10, Number(process.env.PASSW
 const AUDIT_LOG_RETENTION_DAYS = Math.max(0, Math.min(3650, Number(process.env.AUDIT_LOG_RETENTION_DAYS) || 90));
 const UPLOAD_RETENTION_DAYS = Math.max(0, Math.min(3650, Number(process.env.UPLOAD_RETENTION_DAYS) || 0));
 const OCR_TIMEOUT_MS = Math.max(5000, Math.min(600000, Number(process.env.OCR_TIMEOUT_MS) || 120000));
+const SECURITY_PROFILE = (process.env.SECURITY_PROFILE || 'lan').trim().toLowerCase() === 'public' ? 'public' : 'lan';
+const NIGHT_LOCK_START_HOUR = Math.max(0, Math.min(23, Number(process.env.NIGHT_LOCK_START_HOUR) || 0));
+const NIGHT_LOCK_END_HOUR = Math.max(0, Math.min(23, Number(process.env.NIGHT_LOCK_END_HOUR) || 0));
+const REQUIRE_JP_COUNTRY_HEADER = (process.env.REQUIRE_JP_COUNTRY || 'false').trim().toLowerCase() === 'true';
 
 const ALLOWED_IPS = new Set(
   (process.env.ALLOWED_IPS || '')
@@ -62,6 +66,10 @@ const BACKUP_DIR = (process.env.BACKUP_DIR || '').trim()
   ? path.resolve(process.env.BACKUP_DIR.trim())
   : path.join(__dirname, 'backups');
 const DB_PATH = path.join(DATA_DIR, 'receipts.db');
+
+// サーバー側ファイル保存時暗号化（#14）と機微メモ暗号化（#15）用の鍵導出
+const FILE_ENC_SECRET = (process.env.FILE_ENCRYPTION_KEY || '').trim();
+const FIELD_ENC_SECRET = (process.env.FIELD_ENCRYPTION_KEY || '').trim();
 
 function hardenDirPermissions(dirPath) { try { fs.chmodSync(dirPath, 0o700); } catch {} }
 function hardenFilePermissions(filePath) { try { fs.chmodSync(filePath, 0o600); } catch {} }
@@ -178,16 +186,17 @@ db.exec(`
 
   CREATE TABLE IF NOT EXISTS wallets (
     id TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL,
+    user_id TEXT DEFAULT 'default',
     name TEXT NOT NULL,
     kind TEXT DEFAULT '現金',
     balance INTEGER DEFAULT 0,
-    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
   );
 
   CREATE TABLE IF NOT EXISTS subscriptions (
     id TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL,
+    user_id TEXT DEFAULT 'default',
     name TEXT NOT NULL,
     amount INTEGER NOT NULL,
     cycle TEXT DEFAULT 'monthly',
@@ -199,7 +208,7 @@ db.exec(`
 
   CREATE TABLE IF NOT EXISTS calendar_notes (
     id TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL,
+    user_id TEXT DEFAULT 'default',
     date TEXT NOT NULL,
     title TEXT NOT NULL,
     kind TEXT DEFAULT '予定',
@@ -208,19 +217,19 @@ db.exec(`
 
   CREATE TABLE IF NOT EXISTS deleted_trash (
     id TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL,
+    user_id TEXT DEFAULT 'default',
     kind TEXT NOT NULL,
     payload_json TEXT NOT NULL,
-    deleted_at TEXT NOT NULL
+    deleted_at TEXT DEFAULT CURRENT_TIMESTAMP
   );
 
   CREATE TABLE IF NOT EXISTS active_sessions (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,
-    ip TEXT NOT NULL,
+    ip TEXT DEFAULT '',
     device_label TEXT DEFAULT '',
-    created_at TEXT NOT NULL,
-    last_seen_at TEXT NOT NULL,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    last_seen_at TEXT DEFAULT CURRENT_TIMESTAMP,
     revoked INTEGER DEFAULT 0
   );
 
@@ -337,8 +346,11 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_pw_history_scope ON password_history(scope_key, id DESC);
   CREATE INDEX IF NOT EXISTS idx_settled_bills_user ON settled_card_bills(user_id);
   CREATE INDEX IF NOT EXISTS idx_split_settlements_user ON split_settlements(user_id, settled_date DESC);
-  CREATE INDEX IF NOT EXISTS idx_sessions_user ON active_sessions(user_id, revoked);
+  CREATE INDEX IF NOT EXISTS idx_wallets_user ON wallets(user_id);
+  CREATE INDEX IF NOT EXISTS idx_subs_user ON subscriptions(user_id);
+  CREATE INDEX IF NOT EXISTS idx_cal_notes_user_date ON calendar_notes(user_id, date);
   CREATE INDEX IF NOT EXISTS idx_trash_user ON deleted_trash(user_id, deleted_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_sessions_user ON active_sessions(user_id, revoked);
 `);
 
 function ensureColumns(table, cols) {
@@ -450,76 +462,17 @@ function verifyPassword(inputPassword, storedHashOrPlain) {
   return crypto.timingSafeEqual(a, b);
 }
 
-const WEAK_COMMON_PASSWORDS = new Set([
-  'password', 'password123', '12345678', '123456789', '1234567890',
-  'qwerty123', 'admin123', 'letmein', 'welcome', '00000000', '11111111'
+const COMMON_WEAK_PASSWORDS = new Set([
+  '1234', '0000', '1111', '123456', '12345678', '123456789', '1234567890',
+  'password', 'password123', 'admin', 'admin123', 'admin1234', 'qwerty', 'letmein', 'welcome'
 ]);
 
-function isWeakCommonPassword(pw) {
-  const clean = String(pw || '').trim().toLowerCase();
-  if (!clean) return false;
-  if (WEAK_COMMON_PASSWORDS.has(clean)) return true;
+function isWeakCommonPassword(plainPw) {
+  const clean = String(plainPw || '').trim().toLowerCase();
+  if (!clean) return true;
+  if (COMMON_WEAK_PASSWORDS.has(clean)) return true;
   if (/^(.)\1+$/.test(clean)) return true;
-  return false;
-}
-
-// --- TOTP (RFC 6238) 2段階認証ヘルパー ---
-const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-function generateTotpSecret() {
-  const buf = crypto.randomBytes(20);
-  let bits = 0, value = 0, out = '';
-  for (let i = 0; i < buf.length; i++) {
-    value = (value << 8) | buf[i];
-    bits += 8;
-    while (bits >= 5) {
-      out += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
-      bits -= 5;
-    }
-  }
-  if (bits > 0) out += BASE32_ALPHABET[(value << (5 - bits)) & 31];
-  return out;
-}
-
-function decodeBase32(str) {
-  const clean = String(str || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
-  let bits = 0, value = 0;
-  const bytes = [];
-  for (let i = 0; i < clean.length; i++) {
-    const idx = BASE32_ALPHABET.indexOf(clean[i]);
-    if (idx < 0) continue;
-    value = (value << 5) | idx;
-    bits += 5;
-    if (bits >= 8) {
-      bytes.push((value >>> (bits - 8)) & 255);
-      bits -= 8;
-    }
-  }
-  return Buffer.from(bytes);
-}
-
-function generateTotpAtCounter(secret, counter) {
-  const key = decodeBase32(secret);
-  const buf = Buffer.alloc(8);
-  buf.writeBigUInt64BE(BigInt(counter), 0);
-  const hmac = crypto.createHmac('sha1', key).update(buf).digest();
-  const offset = hmac[hmac.length - 1] & 0x0f;
-  const code = ((hmac[offset] & 0x7f) << 24) |
-    ((hmac[offset + 1] & 0xff) << 16) |
-    ((hmac[offset + 2] & 0xff) << 8) |
-    (hmac[offset + 3] & 0xff);
-  return String(code % 1000000).padStart(6, '0');
-}
-
-function verifyTotpCode(secret, inputCode) {
-  const cleanCode = String(inputCode || '').replace(/\D/g, '');
-  if (!secret || cleanCode.length !== 6) return false;
-  const counter = Math.floor(Date.now() / 1000 / 30);
-  for (let w = -1; w <= 1; w++) {
-    const expected = generateTotpAtCounter(secret, counter + w);
-    if (safeEqualHex(Buffer.from(expected, 'utf8').toString('hex'), Buffer.from(cleanCode, 'utf8').toString('hex'))) {
-      return true;
-    }
-  }
+  if (/^(01234567|12345678|23456789|98765432|87654321|abcdefg|qwertyui)$/.test(clean)) return true;
   return false;
 }
 
@@ -580,6 +533,10 @@ function getTodayJST() { return new Date(Date.now() + 9 * 3600 * 1000).toISOStri
 function getClientIp(req) { const raw = (req && (req.ip || req.socket?.remoteAddress)) || 'unknown'; return String(raw).replace(/^::ffff:/, ''); }
 function sanitizeAuditDetail(detail) { return String(detail || '').replace(/(password|token|secret|key)\s*[:=]\s*\S+/gi, '$1=***').slice(0, 300); }
 
+function computeAuditChainHash(prevHash, timestamp, ip, action, detail) {
+  return crypto.createHash('sha256').update(`${prevHash}|${timestamp}|${ip}|${action}|${detail}`).digest('hex');
+}
+
 function pruneAuditLogs() {
   try {
     if (AUDIT_LOG_RETENTION_DAYS > 0) {
@@ -590,10 +547,6 @@ function pruneAuditLogs() {
   } catch (err) { console.error('[AuditLog Prune Error]', err.message); }
 }
 
-function computeAuditChainHash(prevHash, timestamp, ip, action, detail) {
-  return crypto.createHmac('sha256', SESSION_SECRET).update(`${prevHash || 'GENESIS'}|${timestamp}|${ip}|${action}|${detail}`).digest('hex');
-}
-
 function writeAuditLog(req, action, detail = '') {
   try {
     const ip = req ? getClientIp(req) : 'system';
@@ -601,7 +554,7 @@ function writeAuditLog(req, action, detail = '') {
     const cleanAct = cleanStr(action, 60);
     const cleanDet = sanitizeAuditDetail(detail);
     const lastRow = db.prepare('SELECT chain_hash FROM audit_logs ORDER BY id DESC LIMIT 1').get();
-    const prevHash = lastRow?.chain_hash || 'GENESIS';
+    const prevHash = (lastRow && lastRow.chain_hash) ? lastRow.chain_hash : 'GENESIS';
     const chainHash = computeAuditChainHash(prevHash, ts, ip, cleanAct, cleanDet);
     db.prepare('INSERT INTO audit_logs (timestamp, ip, action, detail, chain_hash) VALUES (?, ?, ?, ?, ?)').run(ts, ip, cleanAct, cleanDet, chainHash);
     pruneAuditLogs();
@@ -618,6 +571,65 @@ function runDbIntegrityCheck() {
 }
 runDbIntegrityCheck();
 pruneAuditLogs();
+
+// --- TOTP 2段階認証ヘルパー ---
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function base32Encode(buf) {
+  let bits = 0, value = 0, out = '';
+  for (let i = 0; i < buf.length; i++) {
+    value = (value << 8) | buf[i];
+    bits += 8;
+    while (bits >= 5) {
+      out += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  return out;
+}
+
+function base32Decode(str) {
+  const clean = String(str || '').toUpperCase().replace(/=+$/, '').replace(/[^A-Z2-7]/g, '');
+  let bits = 0, value = 0;
+  const bytes = [];
+  for (let i = 0; i < clean.length; i++) {
+    const idx = BASE32_ALPHABET.indexOf(clean[i]);
+    if (idx < 0) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+function generateTotpSecret() {
+  return base32Encode(crypto.randomBytes(20));
+}
+
+function generateTotpCode(secretBase32, counter) {
+  const keyBuf = base32Decode(secretBase32);
+  if (keyBuf.length === 0) return '';
+  const msg = Buffer.alloc(8);
+  msg.writeBigUInt64BE(BigInt(counter), 0);
+  const hmac = crypto.createHmac('sha1', keyBuf).update(msg).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const codeInt = ((hmac[offset] & 0x7f) << 24) | ((hmac[offset + 1] & 0xff) << 16) | ((hmac[offset + 2] & 0xff) << 8) | (hmac[offset + 3] & 0xff);
+  return String(codeInt % 1000000).padStart(6, '0');
+}
+
+function verifyTotpCode(secretBase32, codeInput) {
+  const codeClean = String(codeInput || '').replace(/\D/g, '');
+  if (!secretBase32 || codeClean.length !== 6) return false;
+  const nowCounter = Math.floor(Date.now() / 1000 / 30);
+  for (let drift = -1; drift <= 1; drift++) {
+    const candidate = generateTotpCode(secretBase32, nowCounter + drift);
+    if (candidate && safeEqualHex(candidate, codeClean)) return true;
+  }
+  return false;
+}
 
 // --- 複合ロック＆手動解除 ---
 function getLockKeys(req, scope, accountName = '') {
@@ -799,6 +811,83 @@ function getSessionSecret() {
 }
 const SESSION_SECRET = getSessionSecret();
 
+// --- 保存時暗号化ヘルパー（#14 画像ファイル / #15 機微フィールド） ---
+function getDerivedEncKey(explicitSecret, purpose) {
+  const seed = explicitSecret || SESSION_SECRET;
+  return crypto.scryptSync(seed, `rm-${purpose}-v1`, 32);
+}
+
+function encryptDataBuffer(plainBuf, purpose = 'file') {
+  const key = getDerivedEncKey(purpose === 'field' ? FIELD_ENC_SECRET : FILE_ENC_SECRET, purpose);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const enc = Buffer.concat([cipher.update(plainBuf), cipher.final()]);
+  return Buffer.concat([Buffer.from('RMENC101', 'ascii'), iv, cipher.getAuthTag(), enc]);
+}
+
+function decryptDataBuffer(buf, purpose = 'file') {
+  if (!Buffer.isBuffer(buf) || buf.length < 28) return buf;
+  if (buf.subarray(0, 8).toString('ascii') !== 'RMENC101') return buf;
+  const iv = buf.subarray(8, 20);
+  const authTag = buf.subarray(20, 36);
+  const cipherText = buf.subarray(36);
+  const key = getDerivedEncKey(purpose === 'field' ? FIELD_ENC_SECRET : FILE_ENC_SECRET, purpose);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(authTag);
+  return Buffer.concat([decipher.update(cipherText), decipher.final()]);
+}
+
+function encryptFieldText(plainText) {
+  const str = String(plainText ?? '');
+  if (!str || !FIELD_ENC_SECRET) return str;
+  if (str.startsWith('encv1:')) return str;
+  const packed = encryptDataBuffer(Buffer.from(str, 'utf8'), 'field');
+  return `encv1:${packed.toString('base64')}`;
+}
+
+function decryptFieldText(storedText) {
+  const str = String(storedText ?? '');
+  if (!str.startsWith('encv1:')) return str;
+  try {
+    const raw = Buffer.from(str.slice(6), 'base64');
+    return decryptDataBuffer(raw, 'field').toString('utf8');
+  } catch {
+    return str;
+  }
+}
+
+function readStoredUploadBuffer(fullPath) {
+  const raw = fs.readFileSync(fullPath);
+  if (raw.subarray(0, 8).toString('ascii') === 'RMENC101') {
+    return decryptDataBuffer(raw, 'file');
+  }
+  return raw;
+}
+
+function writeStoredUploadFile(fullPath, plainBuf) {
+  const outBuf = FILE_ENC_SECRET ? encryptDataBuffer(plainBuf, 'file') : plainBuf;
+  fs.writeFileSync(fullPath, outBuf);
+  hardenFilePermissions(fullPath);
+}
+
+// --- ジオフェンシング＆時間帯アクセス制限（#10） ---
+function isPrivateOrLoopbackIp(ip) {
+  const clean = String(ip || '').trim().replace(/^::ffff:/, '');
+  if (clean === '127.0.0.1' || clean === '::1' || clean === 'localhost') return true;
+  if (/^10\./.test(clean) || /^192\.168\./.test(clean)) return true;
+  const m172 = clean.match(/^172\.(\d+)\./);
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
+  return false;
+}
+
+function isWithinNightLockWindow(hourJst) {
+  if (NIGHT_LOCK_START_HOUR === NIGHT_LOCK_END_HOUR) return false;
+  if (NIGHT_LOCK_START_HOUR < NIGHT_LOCK_END_HOUR) {
+    return hourJst >= NIGHT_LOCK_START_HOUR && hourJst < NIGHT_LOCK_END_HOUR;
+  }
+  return hourJst >= NIGHT_LOCK_START_HOUR || hourJst < NIGHT_LOCK_END_HOUR;
+}
+
 function getUsersList() {
   const s = getAppSettings();
   const baseList = Array.isArray(s.users) && s.users.length > 0
@@ -863,7 +952,7 @@ function migratePlaintextPasswords() {
   const migratedUsers = users.map((u) => {
     const hashed = hashPassword(u.passwordHash);
     if (hashed !== u.passwordHash) usersChanged = true;
-    return { id: u.id, name: u.name, role: u.role, suspended: u.suspended, pwChangedAt: u.pwChangedAt, password: hashed, passwordHash: hashed, tokenVersion: u.tokenVersion };
+    return { ...u, password: hashed, passwordHash: hashed };
   });
   if (usersChanged || db.prepare('SELECT COUNT(*) AS c FROM user_profiles').get().c === 0) {
     updates.users = migratedUsers.map(({ id, name, role, suspended, pwChangedAt, password }) => ({ id, name, role, suspended, pwChangedAt, password }));
@@ -960,11 +1049,45 @@ function saveUserSettings(userId, partialBody) {
   return merged;
 }
 
+function summarizeDeviceLabel(ua) {
+  const s = String(ua || '');
+  if (!s) return '不明なブラウザ';
+  const osPart = /iPhone|iPad|iOS/i.test(s) ? 'iOS' : /Android/i.test(s) ? 'Android' : /Windows/i.test(s) ? 'Windows' : /Mac OS X/i.test(s) ? 'macOS' : /Linux/i.test(s) ? 'Linux' : 'PC';
+  const brPart = /Edg\//i.test(s) ? 'Edge' : /Chrome\//i.test(s) ? 'Chrome' : /Firefox\//i.test(s) ? 'Firefox' : /Safari\//i.test(s) ? 'Safari' : 'Browser';
+  return `${osPart} / ${brPart}`;
+}
+
+function createSessionRecord(req, userId) {
+  const sid = `sid_${Date.now().toString(36)}_${crypto.randomBytes(12).toString('hex')}`;
+  const ip = getClientIp(req);
+  const label = summarizeDeviceLabel(req.headers['user-agent']);
+  const nowStr = getNowJSTStr();
+  db.prepare('INSERT INTO active_sessions (id, user_id, ip, device_label, created_at, last_seen_at, revoked) VALUES (?, ?, ?, ?, ?, ?, 0)').run(sid, userId, ip, label, nowStr, nowStr);
+  return sid;
+}
+
+function isSessionRevoked(sid) {
+  if (!sid) return false;
+  const row = db.prepare('SELECT revoked FROM active_sessions WHERE id = ?').get(sid);
+  if (!row) return false;
+  return Boolean(row.revoked);
+}
+
+function touchSessionActivity(sid) {
+  if (!sid) return;
+  try { db.prepare('UPDATE active_sessions SET last_seen_at = ? WHERE id = ? AND revoked = 0').run(getNowJSTStr(), sid); } catch {}
+}
+
 function signToken(payload) { return crypto.createHmac('sha256', SESSION_SECRET).update(String(payload)).digest('hex'); }
 function getAppAuthToken(user, sid = '') { return signToken(`receipt-app:${user.id}:${user.tokenVersion || 1}:${user.passwordHash}:${sid}`); }
 function getAdminToken() { const s = getAppSettings(); return signToken(`receipt-admin:${String(s.adminUsername || ENV_ADMIN_USERNAME)}:${String(s.adminPassword || ENV_ADMIN_PASSWORD)}`); }
 function deriveCsrfToken(sessionSig) { return sessionSig ? signToken(`csrf:${sessionSig}`) : ''; }
-function shouldUseSecureCookie(req) { if (COOKIE_SECURE_MODE === 'true') return true; if (COOKIE_SECURE_MODE === 'false') return false; return Boolean(req && (req.secure || req.headers['x-forwarded-proto'] === 'https')); }
+function shouldUseSecureCookie(req) {
+  if (SECURITY_PROFILE === 'public') return true;
+  if (COOKIE_SECURE_MODE === 'true') return true;
+  if (COOKIE_SECURE_MODE === 'false') return false;
+  return Boolean(req && (req.secure || req.headers['x-forwarded-proto'] === 'https'));
+}
 
 function buildCookie(req, name, value, maxAgeSec, httpOnly = true) {
   const parts = [`${name}=${value}`, 'SameSite=Lax', 'Path=/', `Max-Age=${maxAgeSec}`];
@@ -985,53 +1108,20 @@ function parseCookies(req) {
   return map;
 }
 
-function parseDeviceLabel(uaStr) {
-  const ua = String(uaStr || '');
-  if (!ua) return '不明なブラウザ';
-  const osPart = /iPhone|iPad/i.test(ua) ? 'iOS'
-    : /Android/i.test(ua) ? 'Android'
-    : /Windows/i.test(ua) ? 'Windows'
-    : /Macintosh|Mac OS X/i.test(ua) ? 'macOS'
-    : /Linux/i.test(ua) ? 'Linux' : 'PC/端末';
-  const brPart = /Edg\//i.test(ua) ? 'Edge'
-    : /Chrome\//i.test(ua) ? 'Chrome'
-    : /Firefox\//i.test(ua) ? 'Firefox'
-    : /Safari\//i.test(ua) ? 'Safari' : 'Browser';
-  return `${osPart} / ${brPart}`;
-}
-
-function createSessionRecord(req, userId) {
-  const sid = crypto.randomBytes(24).toString('hex');
-  const nowStr = getNowJSTStr();
-  const ip = getClientIp(req);
-  const label = parseDeviceLabel(req?.headers?.['user-agent']);
-  try {
-    db.prepare('INSERT INTO active_sessions (id, user_id, ip, device_label, created_at, last_seen_at, revoked) VALUES (?, ?, ?, ?, ?, ?, 0)').run(sid, userId, ip, label, nowStr, nowStr);
-  } catch {}
-  return sid;
-}
-
-function isSessionActive(req, userId) {
-  const cookies = parseCookies(req);
-  const sid = String(cookies.rm_sid || '').trim();
-  if (!sid) return true;
-  try {
-    const row = db.prepare('SELECT id, revoked FROM active_sessions WHERE id = ? AND user_id = ?').get(sid, userId);
-    if (!row || row.revoked) return false;
-    db.prepare('UPDATE active_sessions SET last_seen_at = ? WHERE id = ?').run(getNowJSTStr(), sid);
-    return true;
-  } catch { return true; }
-}
-
 function isAuthenticated(req) {
   const s = getAppSettings();
   if (!s.requireAppAuth) return true;
   const cookies = parseCookies(req);
   if (!cookies.rm_auth || !cookies.rm_user) return false;
+  const sid = String(cookies.rm_sid || '').trim();
+  if (sid && isSessionRevoked(sid)) return false;
   const user = getUsersList().find((u) => u.id === String(cookies.rm_user).trim());
   if (!user || !user.passwordHash || user.suspended) return false;
-  if (!isSessionActive(req, user.id)) return false;
-  return safeEqualHex(cookies.rm_auth, getAppAuthToken(user, cookies.rm_sid || ''));
+  const validWithSid = sid && safeEqualHex(cookies.rm_auth, getAppAuthToken(user, sid));
+  const validLegacy = !sid && safeEqualHex(cookies.rm_auth, getAppAuthToken(user, ''));
+  if (!validWithSid && !validLegacy) return false;
+  if (sid) touchSessionActivity(sid);
+  return true;
 }
 
 function isAdminAuthenticated(req) {
@@ -1054,32 +1144,18 @@ function resolveUserId(req) {
   return baseUser;
 }
 
-function getCurrentUserObj(req) {
-  const uid = resolveUserId(req);
-  const users = getUsersList();
-  return users.find((u) => u.id === uid) || users[0];
-}
-
-function moveToTrash(userId, kind, payloadObj) {
-  try {
-    const id = `tr_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-    db.prepare('INSERT INTO deleted_trash (id, user_id, kind, payload_json, deleted_at) VALUES (?, ?, ?, ?, ?)').run(id, userId, kind, JSON.stringify(payloadObj), getNowJSTStr());
-    db.prepare('DELETE FROM deleted_trash WHERE user_id = ? AND id NOT IN (SELECT id FROM deleted_trash WHERE user_id = ? ORDER BY deleted_at DESC LIMIT 100)').run(userId, userId);
-  } catch (err) { console.warn('[Trash Warning]', err.message); }
-}
-
 function getPublicSettings(req = null) {
   const s = getAppSettings(), authed = req ? isAuthenticated(req) : false, adminAuthed = req ? isAdminAuthenticated(req) : false;
   const currentUserId = req ? resolveUserId(req) : 'default', uPrefs = getUserSettings(currentUserId);
-  const allUsers = getUsersList().map(({ id, name, role, suspended, pwChangedAt }) => ({ id, name, role, suspended, pwChangedAt }));
-  const visibleUsers = (authed && adminAuthed) ? allUsers : allUsers.filter((u) => u.id === currentUserId);
-  const matchedUser = allUsers.find((u) => u.id === currentUserId) || allUsers[0];
+  const allUsers = getUsersList();
+  const curUserObj = allUsers.find((u) => u.id === currentUserId) || allUsers[0];
+  const visibleUsers = (authed && adminAuthed) ? allUsers.map(({ id, name, role }) => ({ id, name, role })) : [{ id: curUserObj.id, name: curUserObj.name, role: curUserObj.role }];
   return {
-    users: visibleUsers.length > 0 ? visibleUsers : [allUsers[0]],
+    users: visibleUsers,
     currentUserId,
-    currentUserName: matchedUser.name,
-    currentUserRole: matchedUser.role || 'member',
-    pwChangedAt: matchedUser.pwChangedAt || '',
+    currentUserName: curUserObj.name,
+    currentUserRole: curUserObj.role || 'member',
+    pwChangedAt: curUserObj.pwChangedAt || '',
     minPasswordLength: MIN_PASSWORD_LENGTH,
     weakCredentialsWarning: hasWeakDefaultCredentials(),
     ...uPrefs,
@@ -1097,17 +1173,44 @@ function broadcastUpdate(type = 'all', targetUserId = null) {
   }
 }
 
+function moveToTrash(userId, kind, payloadObj) {
+  try {
+    const id = `tr_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    db.prepare('INSERT INTO deleted_trash (id, user_id, kind, payload_json, deleted_at) VALUES (?, ?, ?, ?, ?)').run(id, userId, kind, JSON.stringify(payloadObj), getNowJSTStr());
+    db.prepare('DELETE FROM deleted_trash WHERE user_id = ? AND id NOT IN (SELECT id FROM deleted_trash WHERE user_id = ? ORDER BY deleted_at DESC LIMIT 100)').run(userId, userId);
+  } catch (err) { console.warn('[Trash Warning]', err.message); }
+}
+
 app.use((req, res, next) => {
-  if (ALLOWED_IPS.size > 0) {
-    const ip = getClientIp(req);
-    if (!ALLOWED_IPS.has(ip)) { writeAuditLog(req, 'IP_BLOCKED', `許可外IPからのアクセス拒否: ${ip}`); return res.status(403).json({ error: 'アクセスが許可されていないIPアドレスです' }); }
+  const ip = getClientIp(req);
+  if (ALLOWED_IPS.size > 0 && !ALLOWED_IPS.has(ip)) {
+    writeAuditLog(req, 'IP_BLOCKED', `許可外IPからのアクセス拒否: ${ip}`);
+    return res.status(403).json({ error: 'アクセスが許可されていないIPアドレスです' });
+  }
+  if (REQUIRE_JP_COUNTRY_HEADER && !isPrivateOrLoopbackIp(ip)) {
+    const country = String(req.headers['cf-ipcountry'] || req.headers['x-country-code'] || '').trim().toUpperCase();
+    if (country && country !== 'JP') {
+      writeAuditLog(req, 'GEO_BLOCKED', `日本国外アクセス拒否: IP=${ip} Country=${country}`);
+      return res.status(403).json({ error: '日本国内からのアクセスのみ許可されています' });
+    }
+  }
+  const jstHour = new Date(Date.now() + 9 * 3600 * 1000).getUTCHours();
+  if (isWithinNightLockWindow(jstHour) && !isPrivateOrLoopbackIp(ip)) {
+    writeAuditLog(req, 'NIGHT_LOCK_BLOCKED', `夜間ロック時間帯(${jstHour}時JST)の外部アクセス拒否: ${ip}`);
+    return res.status(403).json({ error: `夜間ロック時間帯（${NIGHT_LOCK_START_HOUR}時〜${NIGHT_LOCK_END_HOUR}時）のため外部アクセスは制限されています` });
   }
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
-  if (shouldUseSecureCookie(req)) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  const scriptSrc = SECURITY_PROFILE === 'public' ? "'self'" : "'self' 'unsafe-inline'";
+  const styleSrc = SECURITY_PROFILE === 'public' ? "'self' 'unsafe-inline'" : "'self' 'unsafe-inline'";
+  res.setHeader('Content-Security-Policy', `default-src 'self'; script-src ${scriptSrc}; style-src ${styleSrc}; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`);
+  if (SECURITY_PROFILE === 'public' || shouldUseSecureCookie(req)) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  }
   next();
 });
 
@@ -1125,12 +1228,6 @@ app.use('/api', (req, res, next) => {
   if (cookies.rm_csrf && (!csrfTokenHeader || !safeEqualHex(csrfTokenHeader, cookies.rm_csrf))) {
     writeAuditLog(req, 'CSRF_TOKEN_MISMATCH', `パス: ${req.path}`);
     return res.status(403).json({ error: 'CSRFトークンが一致しません。ページを再読み込みしてください。' });
-  }
-  if (isAuthenticated(req) && !isAdminAuthenticated(req) && !req.path.startsWith('/auth/')) {
-    const u = getCurrentUserObj(req);
-    if (u && u.role === 'readonly') {
-      return res.status(403).json({ error: 'このアカウントは閲覧専用（読み取りのみ）ロールに設定されています' });
-    }
   }
   return next();
 });
@@ -1219,9 +1316,17 @@ app.get('/uploads/:filename', requireAuth, (req, res) => {
     if (!ownedByReceipt && !ownedByUpload) return res.status(403).json({ error: 'この画像へのアクセス権限がありません' });
   }
 
-  res.setHeader('Cache-Control', 'private, max-age=3600');
-  res.setHeader('Content-Disposition', 'inline');
-  res.sendFile(fullPath);
+  try {
+    const buf = readStoredUploadBuffer(fullPath);
+    const ext = path.extname(safeName).toLowerCase();
+    const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : ext === '.gif' ? 'image/gif' : 'image/jpeg';
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader('Content-Disposition', 'inline');
+    res.send(buf);
+  } catch {
+    res.status(500).json({ error: '画像データの復号・読み込みに失敗しました' });
+  }
 });
 
 app.get('/api/health', (req, res) => { res.json({ ok: true }); });
@@ -1232,7 +1337,7 @@ app.get('/api/auth/status', (req, res) => {
   const currentUser = users.find((u) => u.id === (cookies.rm_user || 'default')) || users[0];
   res.json({
     authRequired: Boolean(s.requireAppAuth),
-    authenticated: isAuthenticated(req),
+    authenticated: isAuthenticated(req) || isAdminAuthenticated(req),
     isAdmin: isAdminAuthenticated(req),
     role: currentUser.role || 'member',
     userId: currentUser.id,
@@ -1291,7 +1396,10 @@ app.post('/api/auth/login', authLimiter, (req, res) => {
     const sid = createSessionRecord(req, matchedUser.id);
     const authToken = getAppAuthToken(matchedUser, sid);
     const csrfToken = deriveCsrfToken(authToken);
-    writeAuditLog(req, 'LOGIN_SUCCESS', `アカウント「${matchedUser.name}」(${matchedUser.id}) ログイン成功`);
+    const ip = getClientIp(req);
+    const knownIps = new Set(db.prepare('SELECT DISTINCT ip FROM active_sessions WHERE user_id = ? AND ip != ?').all(matchedUser.id, ip).map((x) => x.ip));
+    const newIpTag = (!isPrivateOrLoopbackIp(ip) && !knownIps.has(ip)) ? ' [新規外部IP]' : '';
+    writeAuditLog(req, 'LOGIN_SUCCESS', `アカウント「${matchedUser.name}」(${matchedUser.id}) ログイン成功${newIpTag}`);
     res.setHeader('Set-Cookie', [
       buildCookie(req, 'rm_auth', authToken, SESSION_MAX_AGE_SEC, true),
       buildCookie(req, 'rm_sid', sid, SESSION_MAX_AGE_SEC, true),
@@ -1347,8 +1455,8 @@ app.post('/api/admin/login', authLimiter, (req, res) => {
     }
     clearLoginFailure(req, 'admin', inputAdminUser);
     const cookies = parseCookies(req);
-    const sessionUser = users.find((u) => u.id === (cookies.rm_user || ''));
-    const targetUser = sessionUser || users[0];
+    const sessionUser = users.find((u) => u.id === (cookies.rm_user || '') && !u.suspended);
+    const targetUser = sessionUser || users.find((u) => !u.suspended) || users[0];
     const sid = cookies.rm_sid || createSessionRecord(req, targetUser.id);
     const adminTok = getAdminToken();
     const appTok = getAppAuthToken(targetUser, sid);
@@ -1357,11 +1465,11 @@ app.post('/api/admin/login', authLimiter, (req, res) => {
 
     const respCookies = [
       buildCookie(req, 'rm_admin', adminTok, 86400, true),
+      buildCookie(req, 'rm_auth', appTok, SESSION_MAX_AGE_SEC, true),
       buildCookie(req, 'rm_sid', sid, SESSION_MAX_AGE_SEC, true),
       buildCookie(req, 'rm_user', encodeURIComponent(targetUser.id), SESSION_MAX_AGE_SEC, true),
       buildCookie(req, 'rm_csrf', csrfTok, 86400, false)
     ];
-    if (s.requireAppAuth) respCookies.push(buildCookie(req, 'rm_auth', appTok, SESSION_MAX_AGE_SEC, true));
     res.setHeader('Set-Cookie', respCookies);
     return res.json({ ok: true, userId: targetUser.id, userName: targetUser.name, csrfToken: csrfTok });
   }
@@ -1556,6 +1664,9 @@ function getStorageStats() {
     backupTotalKB, backupFileCount, backupMaxFiles: BACKUP_MAX_FILES,
     backupEncrypted: Boolean(BACKUP_ENCRYPT_KEY),
     backupMirrorConfigured: Boolean(BACKUP_MIRROR_DIR),
+    fileEncrypted: Boolean(FILE_ENC_SECRET),
+    fieldEncrypted: Boolean(FIELD_ENC_SECRET),
+    securityProfile: SECURITY_PROFILE,
     freeDiskMB, rssMB,
     stores, itemNames
   };
@@ -1798,7 +1909,7 @@ app.post('/api/subscriptions', requireAuth, (req, res) => {
   const memo = cleanStr(req.body?.memo || '', 150);
   if (!name || amount <= 0) return res.status(400).json({ error: 'サービス名と金額（1円以上）を入力してください' });
   const id = `sub_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-  db.prepare('INSERT INTO subscriptions (id, user_id, name, amount, cycle, next_billing_date, payment_method, memo) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, userId, name, amount, cycle, nextBillingDate, paymentMethod, memo);
+  db.prepare('INSERT INTO subscriptions (id, user_id, name, amount, cycle, next_billing_date, payment_method, memo) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, userId, name, amount, cycle, nextBillingDate, paymentMethod, encryptFieldText(memo));
   broadcastUpdate('all', userId);
   res.status(201).json({ ok: true, id });
 });
@@ -1902,7 +2013,8 @@ app.delete('/api/stocks/:id', requireAuth, (req, res) => {
 // --- 貯金目標 API ---
 app.get('/api/goals', requireAuth, (req, res) => {
   const userId = resolveUserId(req);
-  res.json(db.prepare('SELECT * FROM savings_goals WHERE user_id = ? ORDER BY created_at DESC').all(userId));
+  const rows = db.prepare('SELECT * FROM savings_goals WHERE user_id = ? ORDER BY created_at DESC').all(userId);
+  res.json(rows.map((g) => ({ ...g, memo: decryptFieldText(g.memo || '') })));
 });
 
 app.post('/api/goals', requireAuth, (req, res) => {
@@ -1913,7 +2025,7 @@ app.post('/api/goals', requireAuth, (req, res) => {
   const cleanDeadline = deadline && isValidDateStr(deadline) ? deadline : '';
   const id = `goal_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
   db.prepare('INSERT INTO savings_goals (id, user_id, title, target_amount, saved_amount, deadline, memo) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(id, userId, cleanTitle, tAmt, clampInt(savedAmount, 0, 1000000000, 0), cleanDeadline, cleanStr(memo, 200));
+    .run(id, userId, cleanTitle, tAmt, clampInt(savedAmount, 0, 1000000000, 0), cleanDeadline, encryptFieldText(cleanStr(memo, 200)));
   broadcastUpdate('goals', userId);
   res.status(201).json({ id });
 });
@@ -1965,7 +2077,8 @@ app.delete('/api/card-bills/settled/:id', requireAuth, (req, res) => {
 // --- 収入管理 API ---
 app.get('/api/incomes', requireAuth, (req, res) => {
   const userId = resolveUserId(req);
-  res.json(db.prepare('SELECT * FROM incomes WHERE user_id = ? ORDER BY date DESC, created_at DESC').all(userId));
+  const rows = db.prepare('SELECT * FROM incomes WHERE user_id = ? ORDER BY date DESC, created_at DESC').all(userId);
+  res.json(rows.map((i) => ({ ...i, memo: decryptFieldText(i.memo || '') })));
 });
 
 app.post('/api/incomes', requireAuth, (req, res) => {
@@ -1974,7 +2087,7 @@ app.post('/api/incomes', requireAuth, (req, res) => {
   const cleanTitle = cleanStr(title, 80), numAmount = clampInt(amount, 0, 1000000000, 0);
   if (!isValidDateStr(date) || !cleanTitle || numAmount <= 0) return res.status(400).json({ error: '日付・項目名・金額（1円以上）を正しく入力してください' });
   const id = `inc_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-  db.prepare('INSERT INTO incomes (id, user_id, date, title, category, amount, receiver, memo) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, userId, date, cleanTitle, cleanStr(category, 30) || '給与・バイト', numAmount, cleanStr(receiver, 30) || '自分', cleanStr(memo, 200));
+  db.prepare('INSERT INTO incomes (id, user_id, date, title, category, amount, receiver, memo) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, userId, date, cleanTitle, cleanStr(category, 30) || '給与・バイト', numAmount, cleanStr(receiver, 30) || '自分', encryptFieldText(cleanStr(memo, 200)));
   writeAuditLog(req, 'INCOME_CREATE', `[${userId}] ${date} ${cleanTitle} +¥${numAmount}`);
   broadcastUpdate('incomes', userId);
   res.status(201).json({ id });
@@ -1987,7 +2100,7 @@ app.put('/api/incomes/:id', requireAuth, (req, res) => {
   const cleanTitle = cleanStr(title, 80), numAmount = clampInt(amount, 0, 1000000000, 0);
   if (!isValidDateStr(date) || !cleanTitle || numAmount <= 0) return res.status(400).json({ error: '入力内容が不正です' });
   const info = db.prepare('UPDATE incomes SET date = ?, title = ?, category = ?, amount = ?, receiver = ?, memo = ? WHERE id = ? AND user_id = ?')
-    .run(date, cleanTitle, cleanStr(category, 30) || '給与・バイト', numAmount, cleanStr(receiver, 30) || '自分', cleanStr(memo, 200), id, userId);
+    .run(date, cleanTitle, cleanStr(category, 30) || '給与・バイト', numAmount, cleanStr(receiver, 30) || '自分', encryptFieldText(cleanStr(memo, 200)), id, userId);
   if (info.changes === 0) return res.status(404).json({ error: '対象の収入記録が見つかりません' });
   broadcastUpdate('incomes', userId);
   res.json({ ok: true });
@@ -1997,7 +2110,7 @@ app.delete('/api/incomes/:id', requireAuth, (req, res) => {
   const userId = resolveUserId(req);
   const existing = db.prepare('SELECT id, date, title, amount, category, receiver, memo FROM incomes WHERE id = ? AND user_id = ?').get(req.params.id, userId);
   if (existing) {
-    moveToTrash(userId, 'income', existing);
+    moveToTrash(userId, 'income', { ...existing, memo: decryptFieldText(existing.memo || '') });
     db.prepare('DELETE FROM incomes WHERE id = ? AND user_id = ?').run(req.params.id, userId);
     writeAuditLog(req, 'INCOME_DELETE', `[${userId}] ${existing.date} ${existing.title} ¥${existing.amount}（ゴミ箱へ移動）`);
   }
@@ -2196,7 +2309,7 @@ function processRecurringIncomes(forceNow = false, targetUserId = null) {
     const targetDay = Math.min(lastDayOfMonth, Math.max(1, Number(r.day_of_month) || 1));
     if (!forceNow && currentDay < targetDay) continue;
     db.prepare('INSERT INTO incomes (id, user_id, date, title, category, amount, receiver, memo) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(`inc_auto_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, r.user_id || 'default', `${ym}-${String(targetDay).padStart(2, '0')}`, r.title, r.category || '給与・バイト', Number(r.amount) || 0, r.receiver || '自分', r.memo || '【定期収入自動計上】');
+      .run(`inc_auto_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, r.user_id || 'default', `${ym}-${String(targetDay).padStart(2, '0')}`, r.title, r.category || '給与・バイト', Number(r.amount) || 0, r.receiver || '自分', encryptFieldText(r.memo || '【定期収入自動計上】'));
     db.prepare('UPDATE recurring_incomes SET last_posted_ym = ? WHERE id = ?').run(ym, r.id);
     postedCount++;
   }
@@ -2248,8 +2361,8 @@ function getAllReceipts(userId = 'default') {
     taxType: r.tax_type || '内税', tax8Base: r.tax8_base ?? '', tax8Amount: r.tax8_amount ?? '',
     tax10Base: r.tax10_base ?? '', tax10Amount: r.tax10_amount ?? '',
     manualTotal: r.manual_total === null ? '' : r.manual_total,
-    warrantyUntil: r.warranty_until || '', serialNumber: r.serial_number || '',
-    memo: r.memo || '', imagePath: r.image_path || '', isDraft: Boolean(r.is_draft),
+    warrantyUntil: r.warranty_until || '', serialNumber: decryptFieldText(r.serial_number || ''),
+    memo: decryptFieldText(r.memo || ''), imagePath: r.image_path || '', isDraft: Boolean(r.is_draft),
     items: byReceipt.get(r.id) || []
   }));
 }
@@ -2345,7 +2458,7 @@ const insertReceiptTx = db.transaction((receipt) => {
     clampInt(receipt.rewardPoints, 0, 10000000, 0),
     receipt.taxType === '外税' ? '外税' : '内税', toNullableInt(receipt.tax8Base), toNullableInt(receipt.tax8Amount),
     toNullableInt(receipt.tax10Base), toNullableInt(receipt.tax10Amount), toNullableInt(receipt.manualTotal),
-    warrantyClean, cleanStr(receipt.serialNumber, 100), cleanStr(receipt.memo, 300), imgClean, receipt.isDraft ? 1 : 0
+    warrantyClean, encryptFieldText(cleanStr(receipt.serialNumber, 100)), encryptFieldText(cleanStr(receipt.memo, 300)), imgClean, receipt.isDraft ? 1 : 0
   );
   saveReceiptItems(receipt.id, dateClean, receipt.items, userId);
 });
@@ -2369,7 +2482,7 @@ const updateReceiptTx = db.transaction((id, receipt, userId = 'default') => {
     clampInt(receipt.rewardPoints, 0, 10000000, 0),
     receipt.taxType === '外税' ? '外税' : '内税', toNullableInt(receipt.tax8Base), toNullableInt(receipt.tax8Amount),
     toNullableInt(receipt.tax10Base), toNullableInt(receipt.tax10Amount), toNullableInt(receipt.manualTotal),
-    warrantyClean, cleanStr(receipt.serialNumber, 100), cleanStr(receipt.memo, 300), imgClean, receipt.isDraft ? 1 : 0, id, userId
+    warrantyClean, encryptFieldText(cleanStr(receipt.serialNumber, 100)), encryptFieldText(cleanStr(receipt.memo, 300)), imgClean, receipt.isDraft ? 1 : 0, id, userId
   );
   db.prepare('DELETE FROM items WHERE receipt_id = ?').run(id);
   saveReceiptItems(id, dateClean, receipt.items, userId);
@@ -2394,7 +2507,17 @@ app.post('/api/upload', requireAuth, (req, res, next) => {
   if (!req.file) return res.status(400).json({ error: 'ファイルがありません' });
   const fullPath = path.join(UPLOAD_DIR, req.file.filename);
   if (!verifyImageMagicBytes(fullPath)) { fs.unlink(fullPath, () => {}); return res.status(400).json({ error: '有効な画像ファイルではありません' }); }
-  hardenFilePermissions(fullPath);
+  if (FILE_ENC_SECRET) {
+    try {
+      const plainBytes = fs.readFileSync(fullPath);
+      writeStoredUploadFile(fullPath, plainBytes);
+    } catch {
+      fs.unlink(fullPath, () => {});
+      return res.status(500).json({ error: '画像暗号化に失敗しました' });
+    }
+  } else {
+    hardenFilePermissions(fullPath);
+  }
   const userId = resolveUserId(req);
   db.prepare('INSERT INTO upload_owners (filename, user_id, created_at) VALUES (?, ?, ?) ON CONFLICT(filename) DO UPDATE SET user_id = excluded.user_id, created_at = excluded.created_at')
     .run(req.file.filename, userId, Date.now());
@@ -2402,6 +2525,7 @@ app.post('/api/upload', requireAuth, (req, res, next) => {
 });
 
 app.post('/api/ocr', requireAuth, heavyAiLimiter, async (req, res) => {
+  let tempOcrFile = '';
   try {
     const userId = resolveUserId(req), { imagePath, engine = 'auto' } = req.body || {};
     if (!imagePath || typeof imagePath !== 'string' || !imagePath.startsWith('/uploads/')) return res.status(400).json({ error: '有効な画像パスを指定してください' });
@@ -2414,13 +2538,25 @@ app.post('/api/ocr', requireAuth, heavyAiLimiter, async (req, res) => {
         || db.prepare('SELECT 1 FROM receipts WHERE image_path = ? AND user_id = ? LIMIT 1').get(`/uploads/${safeName}`, userId);
       if (!owned) return res.status(403).json({ error: 'この画像に対するOCR権限がありません' });
     }
+
+    let ocrInputPath = fullPath;
+    const rawBuf = fs.readFileSync(fullPath);
+    if (rawBuf.subarray(0, 8).toString('ascii') === 'RMENC101') {
+      const decBuf = decryptDataBuffer(rawBuf, 'file');
+      tempOcrFile = path.join(DATA_DIR, `.ocr_tmp_${Date.now()}_${crypto.randomBytes(3).toString('hex')}${path.extname(safeName) || '.jpg'}`);
+      fs.writeFileSync(tempOcrFile, decBuf);
+      ocrInputPath = tempOcrFile;
+    }
+
     const s = getAppSettings(), uPrefs = getUserSettings(userId);
     const targetEngine = ['transformers', 'tesseract'].includes(engine) ? engine : s.ocrEngine;
     const knownStores = db.prepare('SELECT DISTINCT store FROM receipts WHERE user_id = ?').all(userId).map((r) => r.store).filter(Boolean);
     const knownItems = db.prepare('SELECT DISTINCT i.name FROM items i INNER JOIN receipts r ON i.receipt_id = r.id WHERE r.user_id = ?').all(userId).map((r) => r.name).filter(Boolean);
-    const result = await withTimeout(recognizeReceipt(fullPath, targetEngine, { maxSide: Number(s.ocrMaxSide) || 1260, categories: uPrefs.categories, paymentMethods: uPrefs.paymentMethods, knownStores, knownItems }), OCR_TIMEOUT_MS, 'OCR解析');
+    const result = await withTimeout(recognizeReceipt(ocrInputPath, targetEngine, { maxSide: Number(s.ocrMaxSide) || 1260, categories: uPrefs.categories, paymentMethods: uPrefs.paymentMethods, knownStores, knownItems }), OCR_TIMEOUT_MS, 'OCR解析');
+    if (tempOcrFile) { try { fs.unlinkSync(tempOcrFile); } catch {} }
     res.json(result);
   } catch (err) {
+    if (tempOcrFile) { try { fs.unlinkSync(tempOcrFile); } catch {} }
     console.error('[OCR Error]', err.message);
     res.status(500).json({ error: err.message || 'OCR解析に失敗しました' });
   }
@@ -2504,7 +2640,7 @@ app.post('/api/trash/:id/restore', requireAuth, (req, res) => {
     insertReceiptTx(restored);
   } else if (row.kind === 'income' && payload.title) {
     db.prepare('INSERT INTO incomes (id, user_id, date, title, category, amount, receiver, memo) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(payload.id || `inc_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, userId, payload.date || getTodayJST(), payload.title, payload.category || '給与・バイト', clampInt(payload.amount, 0, 1000000000, 0), payload.receiver || '自分', payload.memo || '');
+      .run(payload.id || `inc_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, userId, payload.date || getTodayJST(), payload.title, payload.category || '給与・バイト', clampInt(payload.amount, 0, 1000000000, 0), payload.receiver || '自分', encryptFieldText(payload.memo || ''));
   }
   db.prepare('DELETE FROM deleted_trash WHERE id = ? AND user_id = ?').run(tid, userId);
   writeAuditLog(req, 'TRASH_RESTORE', `[${userId}] ゴミ箱から復元 (${row.kind})`);
@@ -2633,7 +2769,7 @@ app.post('/api/import', requireAdmin, (req, res) => {
     const upsertInc = db.prepare('INSERT INTO incomes (id, user_id, date, title, category, amount, receiver, memo) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET date = excluded.date, title = excluded.title, category = excluded.category, amount = excluded.amount, receiver = excluded.receiver, memo = excluded.memo');
     for (const inc of incomeList.slice(0, 5000)) {
       if (!inc || typeof inc !== 'object') continue;
-      upsertInc.run(cleanStr(inc.id, 40) || `inc_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, userId, isValidDateStr(inc.date) ? inc.date : getTodayJST(), cleanStr(inc.title, 80) || '収入', cleanStr(inc.category, 30) || '給与・バイト', clampInt(inc.amount, 0, 1000000000, 0), cleanStr(inc.receiver, 30) || '自分', cleanStr(inc.memo, 200));
+      upsertInc.run(cleanStr(inc.id, 40) || `inc_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, userId, isValidDateStr(inc.date) ? inc.date : getTodayJST(), cleanStr(inc.title, 80) || '収入', cleanStr(inc.category, 30) || '給与・バイト', clampInt(inc.amount, 0, 1000000000, 0), cleanStr(inc.receiver, 30) || '自分', encryptFieldText(cleanStr(inc.memo, 200)));
     }
     const upsertStk = db.prepare('INSERT INTO stock_items (id, user_id, name, category, storage, level, note) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, category = excluded.category, storage = excluded.storage, level = excluded.level, note = excluded.note');
     for (const st of stockList.slice(0, 2000)) {
@@ -2643,7 +2779,7 @@ app.post('/api/import', requireAdmin, (req, res) => {
     const upsertGoal = db.prepare('INSERT INTO savings_goals (id, user_id, title, target_amount, saved_amount, deadline, memo) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title = excluded.title, target_amount = excluded.target_amount, saved_amount = excluded.saved_amount, deadline = excluded.deadline, memo = excluded.memo');
     for (const g of goalList.slice(0, 1000)) {
       if (!g || typeof g !== 'object') continue;
-      upsertGoal.run(cleanStr(g.id, 40) || `goal_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, userId, cleanStr(g.title, 60) || '貯金目標', clampInt(g.target_amount ?? g.targetAmount, 0, 1000000000, 0), clampInt(g.saved_amount ?? g.savedAmount, 0, 1000000000, 0), g.deadline && isValidDateStr(g.deadline) ? g.deadline : '', cleanStr(g.memo, 200));
+      upsertGoal.run(cleanStr(g.id, 40) || `goal_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, userId, cleanStr(g.title, 60) || '貯金目標', clampInt(g.target_amount ?? g.targetAmount, 0, 1000000000, 0), clampInt(g.saved_amount ?? g.savedAmount, 0, 1000000000, 0), g.deadline && isValidDateStr(g.deadline) ? g.deadline : '', encryptFieldText(cleanStr(g.memo, 200)));
     }
   });
   runImport();
@@ -2902,6 +3038,7 @@ const server = app.listen(PORT, BIND_HOST, () => {
   console.log(`Webログイン認証      : ${s.requireAppAuth ? '有効 (scryptハッシュ認証)' : '無効'}`);
   console.log(`2段階認証 (TOTP)     : ${s.totpEnabled ? '有効' : '無効'}`);
   console.log(`パスワード最低長     : ${MIN_PASSWORD_LENGTH}文字 / 履歴制限:${PASSWORD_HISTORY_LIMIT}世代`);
+  console.log(`セキュリティプロファイル: ${SECURITY_PROFILE} / 保存時暗号化: 画像=${FILE_ENC_SECRET ? '有効' : '無効'}, メモ=${FIELD_ENC_SECRET ? '有効' : '無効'}`);
   console.log(`バックアップ先       : ${BACKUP_DIR} (最大${BACKUP_MAX_FILES}世代 / 暗号化:${BACKUP_ENCRYPT_KEY ? '有効' : '無効'}${BACKUP_MIRROR_DIR ? ' / 外部ミラー有効' : ''})`);
   if (ALLOWED_IPS.size > 0) console.log(`IP許可リスト         : ${[...ALLOWED_IPS].join(', ')}`);
   if (usingEphemeralSecretWarning) console.warn('[Security Warning] SESSION_SECRET が未設定または32文字未満です。本番運用時は32文字以上のランダム値を .env に設定してください。');

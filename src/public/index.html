@@ -1406,8 +1406,8 @@
       const titleEl = document.getElementById('login-modal-title'), descEl = document.getElementById('login-modal-desc'), userLabelEl = document.getElementById('login-user-label'), userInputEl = document.getElementById('login-user-input'), pwLabelEl = document.getElementById('login-pw-label'), totpWrapEl = document.getElementById('login-totp-wrap'), submitBtnEl = document.getElementById('login-submit-btn'), toggleBtnEl = document.getElementById('toggle-admin-login-btn'), errEl = document.getElementById('login-error-msg');
       if (!titleEl) return; errEl.textContent = '';
       if (isAdminLoginMode) {
-        titleEl.textContent = '🛡️ 管理者ログイン'; descEl.textContent = '管理者ユーザー名と管理パスワードを入力して管理画面へ進みます。';
-        userLabelEl.textContent = '管理者ユーザー名'; userInputEl.placeholder = '例: admin'; if (!userInputEl.value.trim()) userInputEl.value = 'admin';
+        titleEl.textContent = '🛡️ 管理者ログイン'; descEl.textContent = '管理者ID（ユーザー名）と管理パスワードを入力して管理者用ページへ進みます。';
+        userLabelEl.textContent = '管理者ID（ユーザー名）'; userInputEl.placeholder = '例: admin'; if (!userInputEl.value.trim()) userInputEl.value = 'admin';
         pwLabelEl.textContent = '管理パスワード'; if (totpWrapEl) totpWrapEl.style.display = 'block'; submitBtnEl.textContent = '管理者としてログイン'; toggleBtnEl.textContent = '← 一般アカウントログインに戻る';
       } else {
         titleEl.textContent = 'アカウントログイン'; descEl.textContent = 'アカウント名とパスワードを入力してください。';
@@ -1444,17 +1444,20 @@
     async function submitAppLogin() {
       const username = document.getElementById('login-user-input').value.trim(), password = document.getElementById('login-pw-input').value, totpCode = document.getElementById('login-totp-input')?.value?.trim() || '', errEl = document.getElementById('login-error-msg');
       errEl.textContent = '';
-      if (!username) { errEl.textContent = isAdminLoginMode ? '管理者ユーザー名を入力してください' : 'アカウント名を入力してください'; document.getElementById('login-user-input').focus(); return; }
+      if (!username) { errEl.textContent = isAdminLoginMode ? '管理者ID（ユーザー名）を入力してください' : 'アカウント名を入力してください'; document.getElementById('login-user-input').focus(); return; }
+      if (!password) { errEl.textContent = isAdminLoginMode ? '管理パスワードを入力してください' : 'パスワードを入力してください'; document.getElementById('login-pw-input').focus(); return; }
       const bodyPayload = isAdminLoginMode ? { username, password, totpCode } : { username, password };
       const res = await fetch(isAdminLoginMode ? '/api/admin/login' : '/api/auth/login', { method: 'POST', headers: buildSecurityHeaders({ 'Content-Type': 'application/json' }, 'POST'), body: JSON.stringify(bodyPayload) });
-      const json = await res.json();
-      if (!res.ok) { errEl.textContent = json.error || 'アカウント名またはパスワードが正しくありません'; return; }
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) { errEl.textContent = json.error || (isAdminLoginMode ? '管理者IDまたは管理パスワードが正しくありません' : 'アカウント名またはパスワードが正しくありません'); return; }
       if (json.userId) { activeUserId = json.userId; localStorage.setItem(ACTIVE_USER_KEY, activeUserId); }
       if (json.userName) currentUserName = json.userName;
-      if (isAdminLoginMode) { isAdminUnlocked = true; lastActivityAt = Date.now(); }
+      const loggedInAsAdmin = isAdminLoginMode;
+      if (loggedInAsAdmin) { isAdminUnlocked = true; lastActivityAt = Date.now(); }
       document.getElementById('login-pw-input').value = ''; if (document.getElementById('login-totp-input')) document.getElementById('login-totp-input').value = '';
       isAdminLoginMode = false; document.getElementById('login-modal').classList.remove('open');
-      await initApp(); if (isAdminUnlocked) await openAdminModal();
+      await initApp();
+      if (loggedInAsAdmin) { isAdminUnlocked = true; await openAdminModal(); }
     }
 
     async function logoutApp() {
