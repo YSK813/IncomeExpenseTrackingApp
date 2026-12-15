@@ -1,4 +1,3 @@
-// === ocr.js ===
 const fs = require('fs');
 const path = require('path');
 const { createWorker } = require('tesseract.js');
@@ -25,24 +24,14 @@ const FREE_MODEL_CATALOG = [
     strengths: ['日本語OCRとJSON構造化が高精度', 'Linux CPUでも比較的軽快に動作', '汎用レシート〜献立生成まで万能']
   },
   {
-    id: 'onnx-community/Qwen3-VL-4B-Instruct-ONNX',
-    name: 'Qwen3-VL 4B Instruct ONNX（高精度・長文レシート向け）',
-    tier: '高精度',
-    license: 'Apache 2.0（無料）',
-    approxSize: '約3.0〜4.2GB',
-    recommendedRam: '8GB以上',
-    summary: '細かい印字・傾き・複数税率や割引が混在する長いレシートの認識精度を重視した4Bモデル。献立提案の文章表現もより自然です。',
-    strengths: ['細かい文字・長いレシートの読取精度が高い', '複雑なレシート構造の理解に強い', 'メモリ8GB以上・GPU環境と好相性']
-  },
-  {
     id: 'onnx-community/Qwen2.5-VL-3B-Instruct-ONNX',
-    name: 'Qwen2.5-VL 3B Instruct ONNX（標準ベースライン）',
-    tier: '標準',
+    name: 'Qwen2.5-VL 3B Instruct ONNX（Transformers.js標準対応）',
+    tier: '標準・Transformers.js対応',
     license: 'Apache 2.0（無料）',
     approxSize: '約2.3〜3.2GB',
     recommendedRam: '6GB以上',
-    summary: '実績のある3Bマルチモーダルモデル。日本語のレシート読み取りとJSON整形に対応し、標準的なLinux環境で安定した動作を見込めます。',
-    strengths: ['実績ある3B構成で安定性が高い', '日本語レシート項目抽出に対応', '標準的なPC・サーバー向け']
+    summary: 'Transformers.js向けONNX構成（preprocessor_config.json / onnx/*.onnx）が揃った実績ある3Bマルチモーダルモデル。日本語レシート読み取りとJSON整形に対応します。',
+    strengths: ['Transformers.jsのONNX構成に完全対応', '日本語レシート項目抽出に対応', '標準的なLinux PC・サーバー向け']
   },
   {
     id: 'onnx-community/Qwen3.5-0.8B-ONNX',
@@ -53,16 +42,6 @@ const FREE_MODEL_CATALOG = [
     recommendedRam: '2〜4GB以上',
     summary: '0.8Bパラメータの超軽量モデル。ダウンロード容量とメモリ使用量を最小限に抑えられ、低スペックLinuxやCPU環境でも素早く応答します。',
     strengths: ['ダウンロード容量・メモリ消費が最小クラス', '低スペックLinux・CPU環境で高速', '印字がはっきりしたレシートに最適']
-  },
-  {
-    id: 'onnx-community/Qwen3-VL-2B-Instruct-ONNX',
-    name: 'Qwen3-VL 2B Instruct ONNX（軽量・多言語OCR強化）',
-    tier: '軽量・OCR強化',
-    license: 'Apache 2.0（無料）',
-    approxSize: '約1.6〜2.4GB',
-    recommendedRam: '4GB以上',
-    summary: 'OCR能力を強化した2Bマルチモーダルモデル。省メモリでありながら文字認識と表・明細の対応付けをバランスよくこなします。',
-    strengths: ['省メモリとOCR認識力の両立', '明細行と金額の対応付けがしやすい', '中規模Linuxサーバーに適合']
   },
   {
     id: 'onnx-community/gemma-3-4b-it-ONNX',

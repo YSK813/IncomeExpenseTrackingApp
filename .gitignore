@@ -3,6 +3,7 @@ data/
 backups/
 uploads/
 models/
+tessdata/
 
 .env
 *.traineddata
