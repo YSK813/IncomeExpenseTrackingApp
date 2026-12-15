@@ -27,6 +27,9 @@ const ENV_ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || 'admin1234').trim();
 const BACKUP_CRON = process.env.BACKUP_CRON || '0 3 * * *';
 const BACKUP_MAX_FILES = Math.max(1, Math.min(200, Number(process.env.BACKUP_MAX_FILES) || 20));
 const BACKUP_ENCRYPT_KEY = (process.env.BACKUP_ENCRYPT_KEY || '').trim();
+const BACKUP_MIRROR_DIR = (process.env.BACKUP_MIRROR_DIR || '').trim()
+  ? path.resolve(process.env.BACKUP_MIRROR_DIR.trim())
+  : '';
 const COOKIE_SECURE_MODE = (process.env.COOKIE_SECURE || 'auto').trim().toLowerCase();
 const SESSION_MAX_AGE_SEC = Math.max(300, Math.min(31536000, Number(process.env.SESSION_MAX_AGE_SEC) || 2592000));
 const MIN_PASSWORD_LENGTH = Math.max(4, Math.min(128, Number(process.env.MIN_PASSWORD_LENGTH) || 8));
@@ -93,6 +96,8 @@ db.exec(`
     tax10_base INTEGER,
     tax10_amount INTEGER,
     manual_total INTEGER,
+    warranty_until TEXT DEFAULT '',
+    serial_number TEXT DEFAULT '',
     memo TEXT DEFAULT '',
     image_path TEXT DEFAULT '',
     is_draft INTEGER DEFAULT 0,
@@ -141,6 +146,7 @@ db.exec(`
     target_price INTEGER,
     priority TEXT DEFAULT 'normal',
     planned_date TEXT DEFAULT '',
+    assignee TEXT DEFAULT '',
     category TEXT DEFAULT 'その他',
     storage TEXT DEFAULT '冷蔵',
     qty INTEGER DEFAULT 1,
@@ -168,6 +174,54 @@ db.exec(`
     deadline TEXT DEFAULT '',
     memo TEXT DEFAULT '',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS wallets (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT DEFAULT '現金',
+    balance INTEGER DEFAULT 0,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS subscriptions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    cycle TEXT DEFAULT 'monthly',
+    next_billing_date TEXT DEFAULT '',
+    payment_method TEXT DEFAULT 'クレジットカード',
+    memo TEXT DEFAULT '',
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS calendar_notes (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    date TEXT NOT NULL,
+    title TEXT NOT NULL,
+    kind TEXT DEFAULT '予定',
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS deleted_trash (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    deleted_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS active_sessions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    ip TEXT NOT NULL,
+    device_label TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    revoked INTEGER DEFAULT 0
   );
 
   CREATE TABLE IF NOT EXISTS barcode_master (
@@ -221,6 +275,9 @@ db.exec(`
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,
     settled_date TEXT NOT NULL,
+    from_payer TEXT DEFAULT '',
+    to_payer TEXT DEFAULT '',
+    amount INTEGER DEFAULT 0,
     memo TEXT DEFAULT '',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
   );
@@ -230,7 +287,8 @@ db.exec(`
     timestamp TEXT NOT NULL,
     ip TEXT NOT NULL,
     action TEXT NOT NULL,
-    detail TEXT DEFAULT ''
+    detail TEXT DEFAULT '',
+    chain_hash TEXT DEFAULT ''
   );
 
   CREATE TABLE IF NOT EXISTS login_attempts (
@@ -279,6 +337,8 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_pw_history_scope ON password_history(scope_key, id DESC);
   CREATE INDEX IF NOT EXISTS idx_settled_bills_user ON settled_card_bills(user_id);
   CREATE INDEX IF NOT EXISTS idx_split_settlements_user ON split_settlements(user_id, settled_date DESC);
+  CREATE INDEX IF NOT EXISTS idx_sessions_user ON active_sessions(user_id, revoked);
+  CREATE INDEX IF NOT EXISTS idx_trash_user ON deleted_trash(user_id, deleted_at DESC);
 `);
 
 function ensureColumns(table, cols) {
@@ -300,6 +360,8 @@ ensureColumns('receipts', [
   ['tax8_amount', 'INTEGER'],
   ['tax10_base', 'INTEGER'],
   ['tax10_amount', 'INTEGER'],
+  ['warranty_until', "TEXT DEFAULT ''"],
+  ['serial_number', "TEXT DEFAULT ''"],
   ['is_draft', 'INTEGER DEFAULT 0']
 ]);
 
@@ -318,8 +380,15 @@ ensureColumns('shopping_list', [
   ['note', "TEXT DEFAULT ''"],
   ['target_price', 'INTEGER'],
   ['priority', "TEXT DEFAULT 'normal'"],
-  ['planned_date', "TEXT DEFAULT ''"]
+  ['planned_date', "TEXT DEFAULT ''"],
+  ['assignee', "TEXT DEFAULT ''"]
 ]);
+ensureColumns('split_settlements', [
+  ['from_payer', "TEXT DEFAULT ''"],
+  ['to_payer', "TEXT DEFAULT ''"],
+  ['amount', 'INTEGER DEFAULT 0']
+]);
+ensureColumns('audit_logs', [['chain_hash', "TEXT DEFAULT ''"]]);
 ensureColumns('incomes', [['user_id', "TEXT DEFAULT 'default'"]]);
 ensureColumns('stock_items', [['user_id', "TEXT DEFAULT 'default'"]]);
 ensureColumns('savings_goals', [['user_id', "TEXT DEFAULT 'default'"]]);
@@ -379,6 +448,79 @@ function verifyPassword(inputPassword, storedHashOrPlain) {
   const a = Buffer.from(input), b = Buffer.from(stored);
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
+}
+
+const WEAK_COMMON_PASSWORDS = new Set([
+  'password', 'password123', '12345678', '123456789', '1234567890',
+  'qwerty123', 'admin123', 'letmein', 'welcome', '00000000', '11111111'
+]);
+
+function isWeakCommonPassword(pw) {
+  const clean = String(pw || '').trim().toLowerCase();
+  if (!clean) return false;
+  if (WEAK_COMMON_PASSWORDS.has(clean)) return true;
+  if (/^(.)\1+$/.test(clean)) return true;
+  return false;
+}
+
+// --- TOTP (RFC 6238) 2段階認証ヘルパー ---
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function generateTotpSecret() {
+  const buf = crypto.randomBytes(20);
+  let bits = 0, value = 0, out = '';
+  for (let i = 0; i < buf.length; i++) {
+    value = (value << 8) | buf[i];
+    bits += 8;
+    while (bits >= 5) {
+      out += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  return out;
+}
+
+function decodeBase32(str) {
+  const clean = String(str || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = 0, value = 0;
+  const bytes = [];
+  for (let i = 0; i < clean.length; i++) {
+    const idx = BASE32_ALPHABET.indexOf(clean[i]);
+    if (idx < 0) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+function generateTotpAtCounter(secret, counter) {
+  const key = decodeBase32(secret);
+  const buf = Buffer.alloc(8);
+  buf.writeBigUInt64BE(BigInt(counter), 0);
+  const hmac = crypto.createHmac('sha1', key).update(buf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const code = ((hmac[offset] & 0x7f) << 24) |
+    ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) |
+    (hmac[offset + 3] & 0xff);
+  return String(code % 1000000).padStart(6, '0');
+}
+
+function verifyTotpCode(secret, inputCode) {
+  const cleanCode = String(inputCode || '').replace(/\D/g, '');
+  if (!secret || cleanCode.length !== 6) return false;
+  const counter = Math.floor(Date.now() / 1000 / 30);
+  for (let w = -1; w <= 1; w++) {
+    const expected = generateTotpAtCounter(secret, counter + w);
+    if (safeEqualHex(Buffer.from(expected, 'utf8').toString('hex'), Buffer.from(cleanCode, 'utf8').toString('hex'))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function getNowJSTStr() { return new Date(Date.now() + 9 * 3600 * 1000).toISOString().replace('T', ' ').slice(0, 19); }
@@ -448,10 +590,20 @@ function pruneAuditLogs() {
   } catch (err) { console.error('[AuditLog Prune Error]', err.message); }
 }
 
+function computeAuditChainHash(prevHash, timestamp, ip, action, detail) {
+  return crypto.createHmac('sha256', SESSION_SECRET).update(`${prevHash || 'GENESIS'}|${timestamp}|${ip}|${action}|${detail}`).digest('hex');
+}
+
 function writeAuditLog(req, action, detail = '') {
   try {
     const ip = req ? getClientIp(req) : 'system';
-    db.prepare('INSERT INTO audit_logs (timestamp, ip, action, detail) VALUES (?, ?, ?, ?)').run(getNowJSTStr(), ip, cleanStr(action, 60), sanitizeAuditDetail(detail));
+    const ts = getNowJSTStr();
+    const cleanAct = cleanStr(action, 60);
+    const cleanDet = sanitizeAuditDetail(detail);
+    const lastRow = db.prepare('SELECT chain_hash FROM audit_logs ORDER BY id DESC LIMIT 1').get();
+    const prevHash = lastRow?.chain_hash || 'GENESIS';
+    const chainHash = computeAuditChainHash(prevHash, ts, ip, cleanAct, cleanDet);
+    db.prepare('INSERT INTO audit_logs (timestamp, ip, action, detail, chain_hash) VALUES (?, ?, ?, ?, ?)').run(ts, ip, cleanAct, cleanDet, chainHash);
     pruneAuditLogs();
   } catch (err) { console.error('[AuditLog Error]', err.message); }
 }
@@ -597,10 +749,13 @@ const DEFAULT_USER_PREFS = {
 
 const DEFAULT_SETTINGS = {
   requireAppAuth: true,
+  totpEnabled: false,
+  totpSecret: '',
   adminUsername: ENV_ADMIN_USERNAME,
   adminPassword: ENV_ADMIN_PASSWORD,
+  adminPwChangedAt: '',
   sessionSecret: '',
-  users: [{ id: 'default', name: 'メインユーザー', password: ENV_APP_PASSWORD }],
+  users: [{ id: 'default', name: 'メインユーザー', role: 'member', suspended: false, pwChangedAt: '', password: ENV_APP_PASSWORD }],
   ...DEFAULT_USER_PREFS,
   ocrEngine: 'transformers',
   ocrMaxSide: Number(process.env.OCR_MAX_IMAGE_SIDE || 1260),
@@ -647,8 +802,15 @@ const SESSION_SECRET = getSessionSecret();
 function getUsersList() {
   const s = getAppSettings();
   const baseList = Array.isArray(s.users) && s.users.length > 0
-    ? s.users.map((u, idx) => ({ id: cleanStr(u.id, 40) || (idx === 0 ? 'default' : `u_${idx}`), name: cleanStr(u.name, 50) || `ユーザー${idx + 1}`, password: String(u.password || '').trim() }))
-    : [{ id: 'default', name: 'メインユーザー', password: ENV_APP_PASSWORD }];
+    ? s.users.map((u, idx) => ({
+        id: cleanStr(u.id, 40) || (idx === 0 ? 'default' : `u_${idx}`),
+        name: cleanStr(u.name, 50) || `ユーザー${idx + 1}`,
+        role: u.role === 'readonly' ? 'readonly' : 'member',
+        suspended: Boolean(u.suspended),
+        pwChangedAt: cleanStr(u.pwChangedAt || '', 20),
+        password: String(u.password || '').trim()
+      }))
+    : [{ id: 'default', name: 'メインユーザー', role: 'member', suspended: false, pwChangedAt: '', password: ENV_APP_PASSWORD }];
   const profileRows = db.prepare('SELECT user_id, display_name, password_hash, token_version FROM user_profiles').all();
   const profileMap = new Map(profileRows.map((p) => [p.user_id, p]));
   return baseList.map((u) => {
@@ -656,6 +818,9 @@ function getUsersList() {
     return {
       id: u.id,
       name: prof && prof.display_name ? prof.display_name : u.name,
+      role: u.role || 'member',
+      suspended: Boolean(u.suspended),
+      pwChangedAt: u.pwChangedAt || '',
       passwordHash: prof && prof.password_hash ? prof.password_hash : (u.password || ENV_APP_PASSWORD),
       tokenVersion: prof && prof.token_version ? Number(prof.token_version) : 1
     };
@@ -680,6 +845,7 @@ function upsertUserProfiles(users, bumpTokenVersionIds = new Set()) {
 function revokeAllUserSessions() {
   const users = getUsersList();
   upsertUserProfiles(users, new Set(users.map((u) => u.id)));
+  try { db.prepare('UPDATE active_sessions SET revoked = 1').run(); } catch {}
 }
 
 function migratePlaintextPasswords() {
@@ -697,10 +863,10 @@ function migratePlaintextPasswords() {
   const migratedUsers = users.map((u) => {
     const hashed = hashPassword(u.passwordHash);
     if (hashed !== u.passwordHash) usersChanged = true;
-    return { id: u.id, name: u.name, password: hashed, passwordHash: hashed, tokenVersion: u.tokenVersion };
+    return { id: u.id, name: u.name, role: u.role, suspended: u.suspended, pwChangedAt: u.pwChangedAt, password: hashed, passwordHash: hashed, tokenVersion: u.tokenVersion };
   });
   if (usersChanged || db.prepare('SELECT COUNT(*) AS c FROM user_profiles').get().c === 0) {
-    updates.users = migratedUsers.map(({ id, name, password }) => ({ id, name, password }));
+    updates.users = migratedUsers.map(({ id, name, role, suspended, pwChangedAt, password }) => ({ id, name, role, suspended, pwChangedAt, password }));
     upsertUserProfiles(migratedUsers);
     for (const u of migratedUsers) recordPasswordHistory(`user:${u.id}`, u.passwordHash);
     settingsChanged = true;
@@ -795,7 +961,7 @@ function saveUserSettings(userId, partialBody) {
 }
 
 function signToken(payload) { return crypto.createHmac('sha256', SESSION_SECRET).update(String(payload)).digest('hex'); }
-function getAppAuthToken(user) { return signToken(`receipt-app:${user.id}:${user.tokenVersion || 1}:${user.passwordHash}`); }
+function getAppAuthToken(user, sid = '') { return signToken(`receipt-app:${user.id}:${user.tokenVersion || 1}:${user.passwordHash}:${sid}`); }
 function getAdminToken() { const s = getAppSettings(); return signToken(`receipt-admin:${String(s.adminUsername || ENV_ADMIN_USERNAME)}:${String(s.adminPassword || ENV_ADMIN_PASSWORD)}`); }
 function deriveCsrfToken(sessionSig) { return sessionSig ? signToken(`csrf:${sessionSig}`) : ''; }
 function shouldUseSecureCookie(req) { if (COOKIE_SECURE_MODE === 'true') return true; if (COOKIE_SECURE_MODE === 'false') return false; return Boolean(req && (req.secure || req.headers['x-forwarded-proto'] === 'https')); }
@@ -819,14 +985,53 @@ function parseCookies(req) {
   return map;
 }
 
+function parseDeviceLabel(uaStr) {
+  const ua = String(uaStr || '');
+  if (!ua) return '不明なブラウザ';
+  const osPart = /iPhone|iPad/i.test(ua) ? 'iOS'
+    : /Android/i.test(ua) ? 'Android'
+    : /Windows/i.test(ua) ? 'Windows'
+    : /Macintosh|Mac OS X/i.test(ua) ? 'macOS'
+    : /Linux/i.test(ua) ? 'Linux' : 'PC/端末';
+  const brPart = /Edg\//i.test(ua) ? 'Edge'
+    : /Chrome\//i.test(ua) ? 'Chrome'
+    : /Firefox\//i.test(ua) ? 'Firefox'
+    : /Safari\//i.test(ua) ? 'Safari' : 'Browser';
+  return `${osPart} / ${brPart}`;
+}
+
+function createSessionRecord(req, userId) {
+  const sid = crypto.randomBytes(24).toString('hex');
+  const nowStr = getNowJSTStr();
+  const ip = getClientIp(req);
+  const label = parseDeviceLabel(req?.headers?.['user-agent']);
+  try {
+    db.prepare('INSERT INTO active_sessions (id, user_id, ip, device_label, created_at, last_seen_at, revoked) VALUES (?, ?, ?, ?, ?, ?, 0)').run(sid, userId, ip, label, nowStr, nowStr);
+  } catch {}
+  return sid;
+}
+
+function isSessionActive(req, userId) {
+  const cookies = parseCookies(req);
+  const sid = String(cookies.rm_sid || '').trim();
+  if (!sid) return true;
+  try {
+    const row = db.prepare('SELECT id, revoked FROM active_sessions WHERE id = ? AND user_id = ?').get(sid, userId);
+    if (!row || row.revoked) return false;
+    db.prepare('UPDATE active_sessions SET last_seen_at = ? WHERE id = ?').run(getNowJSTStr(), sid);
+    return true;
+  } catch { return true; }
+}
+
 function isAuthenticated(req) {
   const s = getAppSettings();
   if (!s.requireAppAuth) return true;
   const cookies = parseCookies(req);
   if (!cookies.rm_auth || !cookies.rm_user) return false;
   const user = getUsersList().find((u) => u.id === String(cookies.rm_user).trim());
-  if (!user || !user.passwordHash) return false;
-  return safeEqualHex(cookies.rm_auth, getAppAuthToken(user));
+  if (!user || !user.passwordHash || user.suspended) return false;
+  if (!isSessionActive(req, user.id)) return false;
+  return safeEqualHex(cookies.rm_auth, getAppAuthToken(user, cookies.rm_sid || ''));
 }
 
 function isAdminAuthenticated(req) {
@@ -849,15 +1054,32 @@ function resolveUserId(req) {
   return baseUser;
 }
 
+function getCurrentUserObj(req) {
+  const uid = resolveUserId(req);
+  const users = getUsersList();
+  return users.find((u) => u.id === uid) || users[0];
+}
+
+function moveToTrash(userId, kind, payloadObj) {
+  try {
+    const id = `tr_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    db.prepare('INSERT INTO deleted_trash (id, user_id, kind, payload_json, deleted_at) VALUES (?, ?, ?, ?, ?)').run(id, userId, kind, JSON.stringify(payloadObj), getNowJSTStr());
+    db.prepare('DELETE FROM deleted_trash WHERE user_id = ? AND id NOT IN (SELECT id FROM deleted_trash WHERE user_id = ? ORDER BY deleted_at DESC LIMIT 100)').run(userId, userId);
+  } catch (err) { console.warn('[Trash Warning]', err.message); }
+}
+
 function getPublicSettings(req = null) {
   const s = getAppSettings(), authed = req ? isAuthenticated(req) : false, adminAuthed = req ? isAdminAuthenticated(req) : false;
   const currentUserId = req ? resolveUserId(req) : 'default', uPrefs = getUserSettings(currentUserId);
-  const allUsers = getUsersList().map(({ id, name }) => ({ id, name }));
+  const allUsers = getUsersList().map(({ id, name, role, suspended, pwChangedAt }) => ({ id, name, role, suspended, pwChangedAt }));
   const visibleUsers = (authed && adminAuthed) ? allUsers : allUsers.filter((u) => u.id === currentUserId);
+  const matchedUser = allUsers.find((u) => u.id === currentUserId) || allUsers[0];
   return {
     users: visibleUsers.length > 0 ? visibleUsers : [allUsers[0]],
     currentUserId,
-    currentUserName: (allUsers.find((u) => u.id === currentUserId) || allUsers[0]).name,
+    currentUserName: matchedUser.name,
+    currentUserRole: matchedUser.role || 'member',
+    pwChangedAt: matchedUser.pwChangedAt || '',
     minPasswordLength: MIN_PASSWORD_LENGTH,
     weakCredentialsWarning: hasWeakDefaultCredentials(),
     ...uPrefs,
@@ -903,6 +1125,12 @@ app.use('/api', (req, res, next) => {
   if (cookies.rm_csrf && (!csrfTokenHeader || !safeEqualHex(csrfTokenHeader, cookies.rm_csrf))) {
     writeAuditLog(req, 'CSRF_TOKEN_MISMATCH', `パス: ${req.path}`);
     return res.status(403).json({ error: 'CSRFトークンが一致しません。ページを再読み込みしてください。' });
+  }
+  if (isAuthenticated(req) && !isAdminAuthenticated(req) && !req.path.startsWith('/auth/')) {
+    const u = getCurrentUserObj(req);
+    if (u && u.role === 'readonly') {
+      return res.status(403).json({ error: 'このアカウントは閲覧専用（読み取りのみ）ロールに設定されています' });
+    }
   }
   return next();
 });
@@ -998,7 +1226,7 @@ app.get('/uploads/:filename', requireAuth, (req, res) => {
 
 app.get('/api/health', (req, res) => { res.json({ ok: true }); });
 
-// --- 認証・マイログイン履歴 API ---
+// --- 認証・マイログイン履歴・セッション管理 API ---
 app.get('/api/auth/status', (req, res) => {
   const s = getAppSettings(), users = getUsersList(), cookies = parseCookies(req);
   const currentUser = users.find((u) => u.id === (cookies.rm_user || 'default')) || users[0];
@@ -1006,6 +1234,7 @@ app.get('/api/auth/status', (req, res) => {
     authRequired: Boolean(s.requireAppAuth),
     authenticated: isAuthenticated(req),
     isAdmin: isAdminAuthenticated(req),
+    role: currentUser.role || 'member',
     userId: currentUser.id,
     userName: currentUser.name,
     adminUsername: cleanStr(s.adminUsername || ENV_ADMIN_USERNAME, 50),
@@ -1027,6 +1256,22 @@ app.get('/api/user/login-history', requireAuth, (req, res) => {
   res.json(filtered);
 });
 
+app.get('/api/user/sessions', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  const cookies = parseCookies(req);
+  const rows = db.prepare('SELECT id, user_id, ip, device_label, created_at, last_seen_at, revoked FROM active_sessions WHERE user_id = ? AND revoked = 0 ORDER BY last_seen_at DESC LIMIT 30').all(userId);
+  res.json(rows.map((r) => ({ ...r, isCurrent: r.id === cookies.rm_sid })));
+});
+
+app.delete('/api/user/sessions/:sid', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  const sid = cleanStr(req.params.sid, 80);
+  if (!sid) return res.status(400).json({ error: 'セッションIDが不正です' });
+  db.prepare('UPDATE active_sessions SET revoked = 1 WHERE id = ? AND user_id = ?').run(sid, userId);
+  writeAuditLog(req, 'SESSION_REVOKED_SINGLE', `[${userId}] セッション ${sid.slice(0, 12)}... を終了`);
+  res.json({ ok: true });
+});
+
 app.post('/api/auth/login', authLimiter, (req, res) => {
   const { username, accountName, password } = req.body || {};
   const inputName = cleanStr(username ?? accountName, 60);
@@ -1037,17 +1282,23 @@ app.post('/api/auth/login', authLimiter, (req, res) => {
   if (!inputName || !inputPw) return res.status(400).json({ error: 'アカウント名とパスワードを入力してください' });
 
   const matchedUser = findUserByAccountName(inputName);
+  if (matchedUser && matchedUser.suspended) {
+    writeAuditLog(req, 'LOGIN_SUSPENDED', `凍結アカウント「${matchedUser.name}」(${matchedUser.id}) ログイン拒否`);
+    return res.status(403).json({ error: 'このアカウントは一時停止（凍結）されています。管理者にお問い合わせください。' });
+  }
   if (matchedUser && matchedUser.passwordHash && verifyPassword(inputPw, matchedUser.passwordHash)) {
     clearLoginFailure(req, 'app', inputName);
-    const authToken = getAppAuthToken(matchedUser);
+    const sid = createSessionRecord(req, matchedUser.id);
+    const authToken = getAppAuthToken(matchedUser, sid);
     const csrfToken = deriveCsrfToken(authToken);
     writeAuditLog(req, 'LOGIN_SUCCESS', `アカウント「${matchedUser.name}」(${matchedUser.id}) ログイン成功`);
     res.setHeader('Set-Cookie', [
       buildCookie(req, 'rm_auth', authToken, SESSION_MAX_AGE_SEC, true),
+      buildCookie(req, 'rm_sid', sid, SESSION_MAX_AGE_SEC, true),
       buildCookie(req, 'rm_user', encodeURIComponent(matchedUser.id), SESSION_MAX_AGE_SEC, true),
       buildCookie(req, 'rm_csrf', csrfToken, SESSION_MAX_AGE_SEC, false)
     ]);
-    return res.json({ ok: true, userId: matchedUser.id, userName: matchedUser.name, csrfToken });
+    return res.json({ ok: true, userId: matchedUser.id, userName: matchedUser.name, role: matchedUser.role || 'member', csrfToken });
   }
 
   const fail = recordLoginFailure(req, 'app', inputName);
@@ -1058,10 +1309,13 @@ app.post('/api/auth/login', authLimiter, (req, res) => {
 
 app.post('/api/auth/logout', (req, res) => {
   const userId = resolveUserId(req);
+  const cookies = parseCookies(req);
+  if (cookies.rm_sid) { try { db.prepare('UPDATE active_sessions SET revoked = 1 WHERE id = ?').run(cookies.rm_sid); } catch {} }
   const user = getUsersList().find((u) => u.id === userId);
   writeAuditLog(req, 'LOGOUT', `アカウント「${user ? user.name : userId}」(${userId}) ログアウト実行`);
   res.setHeader('Set-Cookie', [
     buildCookie(req, 'rm_auth', '', 0, true),
+    buildCookie(req, 'rm_sid', '', 0, true),
     buildCookie(req, 'rm_admin', '', 0, true),
     buildCookie(req, 'rm_user', '', 0, true),
     buildCookie(req, 'rm_csrf', '', 0, false)
@@ -1071,7 +1325,7 @@ app.post('/api/auth/logout', (req, res) => {
 
 app.post('/api/admin/login', authLimiter, (req, res) => {
   const s = getAppSettings();
-  const { username, accountName, password } = req.body || {};
+  const { username, accountName, password, totpCode } = req.body || {};
   const inputAdminUser = cleanStr(username ?? accountName, 60);
   const inputPw = String(password || '');
 
@@ -1084,17 +1338,26 @@ app.post('/api/admin/login', authLimiter, (req, res) => {
   const isAdminUserValid = Boolean(inputAdminUser) && inputAdminUser.toLowerCase() === expectedAdminUser.toLowerCase();
 
   if (isAdminUserValid && verifyPassword(inputPw, currentPwHash)) {
+    if (s.totpEnabled && s.totpSecret) {
+      if (!verifyTotpCode(s.totpSecret, totpCode)) {
+        const fail = recordLoginFailure(req, 'admin', inputAdminUser);
+        writeAuditLog(req, 'ADMIN_TOTP_FAIL', `管理者「${inputAdminUser}」2段階認証コード不一致`);
+        return res.status(401).json({ error: `2段階認証コード（6桁）が正しくありません（残り ${fail.remainingAttempts} 回）` });
+      }
+    }
     clearLoginFailure(req, 'admin', inputAdminUser);
     const cookies = parseCookies(req);
     const sessionUser = users.find((u) => u.id === (cookies.rm_user || ''));
     const targetUser = sessionUser || users[0];
+    const sid = cookies.rm_sid || createSessionRecord(req, targetUser.id);
     const adminTok = getAdminToken();
-    const appTok = getAppAuthToken(targetUser);
+    const appTok = getAppAuthToken(targetUser, sid);
     const csrfTok = deriveCsrfToken(adminTok);
     writeAuditLog(req, 'ADMIN_LOGIN', `管理者「${inputAdminUser}」ログイン成功（表示ユーザー: ${targetUser.name}）`);
 
     const respCookies = [
       buildCookie(req, 'rm_admin', adminTok, 86400, true),
+      buildCookie(req, 'rm_sid', sid, SESSION_MAX_AGE_SEC, true),
       buildCookie(req, 'rm_user', encodeURIComponent(targetUser.id), SESSION_MAX_AGE_SEC, true),
       buildCookie(req, 'rm_csrf', csrfTok, 86400, false)
     ];
@@ -1115,6 +1378,29 @@ app.post('/api/admin/logout', (req, res) => {
   res.json({ ok: true });
 });
 
+app.post('/api/admin/totp/setup', requireAdmin, (req, res) => {
+  const enable = Boolean(req.body?.enable);
+  const s = getAppSettings();
+  if (!enable) {
+    saveAppSettings({ ...s, totpEnabled: false, totpSecret: '' });
+    writeAuditLog(req, 'TOTP_DISABLED', '管理者2段階認証を無効化');
+    return res.json({ ok: true, totpEnabled: false });
+  }
+  const secret = String(req.body?.secret || '').trim() || generateTotpSecret();
+  const code = String(req.body?.code || '').trim();
+  if (!code) {
+    const label = encodeURIComponent(`ReceiptManager:${s.adminUsername || ENV_ADMIN_USERNAME}`);
+    const otpauthUrl = `otpauth://totp/${label}?secret=${secret}&issuer=ReceiptManager`;
+    return res.json({ ok: true, pending: true, secret, otpauthUrl });
+  }
+  if (!verifyTotpCode(secret, code)) {
+    return res.status(400).json({ error: '確認コードが一致しません。認証アプリの現在表示中の6桁コードを入力してください。' });
+  }
+  saveAppSettings({ ...s, totpEnabled: true, totpSecret: secret });
+  writeAuditLog(req, 'TOTP_ENABLED', '管理者2段階認証を有効化');
+  res.json({ ok: true, totpEnabled: true });
+});
+
 app.post('/api/admin/revoke-sessions', requireAdmin, (req, res) => {
   if (!verifyAdminReauth(req)) return res.status(401).json({ error: '再認証用の管理パスワードが正しくありません' });
   const reason = cleanStr(req.body?.reason, 120);
@@ -1133,11 +1419,31 @@ app.post('/api/admin/locks/unlock', requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
-// --- 監査ログ API ---
+// --- 監査ログ API（検索・フィルタ・改ざん検証） ---
 app.get('/api/admin/audit-logs', requireAdmin, (req, res) => {
   pruneAuditLogs();
-  const rows = db.prepare('SELECT id, timestamp, ip, action, detail FROM audit_logs ORDER BY id DESC LIMIT 100').all();
-  res.json(rows);
+  const actionFilter = cleanStr(req.query?.action, 60);
+  const ipFilter = cleanStr(req.query?.ip, 60);
+  const qFilter = cleanStr(req.query?.q, 100).toLowerCase();
+  let rows = db.prepare('SELECT id, timestamp, ip, action, detail, chain_hash FROM audit_logs ORDER BY id DESC LIMIT 200').all();
+  if (actionFilter && actionFilter !== 'ALL') rows = rows.filter((r) => r.action === actionFilter);
+  if (ipFilter) rows = rows.filter((r) => String(r.ip || '').includes(ipFilter));
+  if (qFilter) rows = rows.filter((r) => String(r.detail || '').toLowerCase().includes(qFilter) || String(r.action || '').toLowerCase().includes(qFilter));
+  res.json(rows.slice(0, 100));
+});
+
+app.get('/api/admin/audit-logs/verify-chain', requireAdmin, (req, res) => {
+  const rows = db.prepare('SELECT id, timestamp, ip, action, detail, chain_hash FROM audit_logs ORDER BY id ASC').all();
+  let prevHash = 'GENESIS';
+  for (const r of rows) {
+    if (!r.chain_hash) { prevHash = 'LEGACY'; continue; }
+    const expected = computeAuditChainHash(prevHash === 'LEGACY' ? 'GENESIS' : prevHash, r.timestamp, r.ip, r.action, r.detail);
+    if (prevHash !== 'LEGACY' && !safeEqualHex(r.chain_hash, expected)) {
+      return res.json({ ok: false, tamperedId: r.id, message: `監査ログ ID:${r.id} (${r.timestamp}) でハッシュ不整合（改ざんまたは欠損）を検知しました` });
+    }
+    prevHash = r.chain_hash;
+  }
+  res.json({ ok: true, checkedCount: rows.length, message: `全 ${rows.length} 件の監査ログハッシュチェーンは正常です` });
 });
 
 app.delete('/api/admin/audit-logs', requireAdmin, (req, res) => {
@@ -1146,7 +1452,7 @@ app.delete('/api/admin/audit-logs', requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
-// --- 設定 API ---
+// --- 設定・パスワード変更 API ---
 app.get('/api/settings', requireAuth, (req, res) => { res.json(getPublicSettings(req)); });
 
 app.post('/api/user-settings', requireAuth, (req, res) => {
@@ -1165,12 +1471,16 @@ app.post('/api/user/password', requireAuth, authLimiter, (req, res) => {
 
   if (!curPw) return res.status(400).json({ error: '現在のパスワードを入力してください' });
   if (nextPw.length < MIN_PASSWORD_LENGTH) return res.status(400).json({ error: `新しいパスワードは${MIN_PASSWORD_LENGTH}文字以上で入力してください` });
+  if (isWeakCommonPassword(nextPw)) return res.status(400).json({ error: '推測されやすい一般的なパスワードは使用できません。別のパスワードを設定してください。' });
 
   const users = getUsersList();
   const idx = users.findIndex((u) => u.id === userId);
   if (idx === -1) return res.status(404).json({ error: 'ユーザーが見つかりません' });
 
   const targetUser = users[idx];
+  if (nextPw.toLowerCase() === String(targetUser.name || '').toLowerCase()) {
+    return res.status(400).json({ error: 'アカウント名と同じパスワードは設定できません' });
+  }
   if (!verifyPassword(curPw, targetUser.passwordHash)) {
     writeAuditLog(req, 'USER_PW_CHANGE_FAIL', `[${userId}] 現在のパスワード不一致`);
     return res.status(401).json({ error: '現在のパスワードが正しくありません' });
@@ -1181,18 +1491,21 @@ app.post('/api/user/password', requireAuth, authLimiter, (req, res) => {
 
   const nextHash = hashPassword(nextPw);
   const nextVer = (targetUser.tokenVersion || 1) + 1;
-  const updatedUser = { ...targetUser, password: nextHash, passwordHash: nextHash, tokenVersion: nextVer };
+  const updatedUser = { ...targetUser, password: nextHash, passwordHash: nextHash, tokenVersion: nextVer, pwChangedAt: getTodayJST() };
   users[idx] = updatedUser;
 
   const s = getAppSettings();
-  saveAppSettings({ ...s, users: users.map((u) => ({ id: u.id, name: u.name, password: u.passwordHash })) });
+  saveAppSettings({ ...s, users: users.map((u) => ({ id: u.id, name: u.name, role: u.role, suspended: u.suspended, pwChangedAt: u.pwChangedAt, password: u.passwordHash })) });
   upsertUserProfiles(users, new Set([userId]));
   recordPasswordHistory(`user:${userId}`, nextHash);
   writeAuditLog(req, 'USER_PW_CHANGE', `[${userId}] 個人パスワードを変更`);
 
-  const nextAuthTok = getAppAuthToken(updatedUser);
+  const cookies = parseCookies(req);
+  const sid = cookies.rm_sid || createSessionRecord(req, updatedUser.id);
+  const nextAuthTok = getAppAuthToken(updatedUser, sid);
   res.setHeader('Set-Cookie', [
     buildCookie(req, 'rm_auth', nextAuthTok, SESSION_MAX_AGE_SEC, true),
+    buildCookie(req, 'rm_sid', sid, SESSION_MAX_AGE_SEC, true),
     buildCookie(req, 'rm_user', encodeURIComponent(updatedUser.id), SESSION_MAX_AGE_SEC, true),
     buildCookie(req, 'rm_csrf', deriveCsrfToken(nextAuthTok), SESSION_MAX_AGE_SEC, false)
   ]);
@@ -1216,12 +1529,34 @@ function getStorageStats() {
   const stores = db.prepare('SELECT store, COUNT(*) AS count FROM receipts GROUP BY store ORDER BY count DESC').all();
   const itemNames = db.prepare('SELECT name, COUNT(*) AS count FROM items GROUP BY name ORDER BY count DESC').all();
 
+  let backupTotalKB = 0, backupFileCount = 0;
+  if (fs.existsSync(BACKUP_DIR)) {
+    for (const bf of fs.readdirSync(BACKUP_DIR)) {
+      if (bf.endsWith('.db') || bf.endsWith('.enc') || bf.endsWith('.rmbak')) {
+        try { backupTotalKB += Math.round(fs.statSync(path.join(BACKUP_DIR, bf)).size / 1024); backupFileCount++; } catch {}
+      }
+    }
+  }
+
+  let freeDiskMB = null;
+  try {
+    if (typeof fs.statfsSync === 'function') {
+      const stfs = fs.statfsSync(DATA_DIR);
+      freeDiskMB = Math.round((Number(stfs.bavail) * Number(stfs.bsize)) / (1024 * 1024));
+    }
+  } catch {}
+  const rssMB = Math.round((process.memoryUsage()?.rss || 0) / (1024 * 1024));
+
   return {
     dbSizeKB, receiptCount, incomeCount, itemCount, barcodeCount,
     uploadCount: uploadFiles.length,
     uploadSizeMB: (totalUploadBytes / (1024 * 1024)).toFixed(2),
     unusedCount,
     unusedSizeMB: (unusedBytes / (1024 * 1024)).toFixed(2),
+    backupTotalKB, backupFileCount, backupMaxFiles: BACKUP_MAX_FILES,
+    backupEncrypted: Boolean(BACKUP_ENCRYPT_KEY),
+    backupMirrorConfigured: Boolean(BACKUP_MIRROR_DIR),
+    freeDiskMB, rssMB,
     stores, itemNames
   };
 }
@@ -1237,11 +1572,12 @@ app.get('/api/admin/settings', requireAdmin, (req, res) => {
       return { filename: f, sizeKB: Math.round(stat.size / 1024), mtime: stat.mtime };
     });
 
-  const safeUsers = getUsersList().map(({ id, name }) => ({ id, name, password: '' }));
+  const safeUsers = getUsersList().map(({ id, name, role, suspended, pwChangedAt }) => ({ id, name, role: role || 'member', suspended: Boolean(suspended), pwChangedAt: pwChangedAt || '', password: '' }));
   res.json({
     ...getPublicSettings(req),
     users: safeUsers,
     requireAppAuth: Boolean(s.requireAppAuth),
+    totpEnabled: Boolean(s.totpEnabled),
     adminUsername: cleanStr(s.adminUsername || ENV_ADMIN_USERNAME, 50),
     backups,
     locks: getActiveLocks(),
@@ -1249,6 +1585,17 @@ app.get('/api/admin/settings', requireAdmin, (req, res) => {
     stats: getStorageStats(),
     lanAddresses: getLanAddresses().map((ip) => `http://${ip}:${PORT}`)
   });
+});
+
+app.post('/api/admin/vacuum', requireAdmin, (req, res) => {
+  try {
+    db.pragma('wal_checkpoint(TRUNCATE)');
+    db.exec('VACUUM');
+    writeAuditLog(req, 'DB_VACUUM', 'SQLiteデータベースの最適化（VACUUM）を実行');
+    res.json({ ok: true, stats: getStorageStats() });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'DB最適化に失敗しました' });
+  }
 });
 
 app.post('/api/admin/ocr/preload', requireAdmin, heavyAiLimiter, async (req, res) => {
@@ -1279,11 +1626,15 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
       const rawId = cleanStr(u.id, 40);
       const id = rawId || (idx === 0 ? 'default' : `u_${crypto.randomBytes(3).toString('hex')}`);
       const name = cleanStr(u.name, 50) || (id === 'default' ? 'メインユーザー' : `ユーザー${idx + 1}`);
+      const role = u.role === 'readonly' ? 'readonly' : 'member';
+      const suspended = id === 'default' ? false : Boolean(u.suspended);
       const prevUser = existingMap.get(id);
       const rawPw = String(u.password ?? '').trim();
 
       if (!prevUser && rawPw.length < MIN_PASSWORD_LENGTH) return res.status(400).json({ error: `新規ユーザー「${name}」のパスワードは${MIN_PASSWORD_LENGTH}文字以上で必須入力です` });
       if (rawPw.length > 0 && rawPw.length < MIN_PASSWORD_LENGTH) return res.status(400).json({ error: `ユーザー「${name}」のパスワードは${MIN_PASSWORD_LENGTH}文字以上にしてください` });
+      if (rawPw.length > 0 && isWeakCommonPassword(rawPw)) return res.status(400).json({ error: `ユーザー「${name}」に脆弱なパスワードは設定できません` });
+      if (rawPw.length > 0 && rawPw.toLowerCase() === name.toLowerCase()) return res.status(400).json({ error: `ユーザー「${name}」のパスワードはアカウント名と同一にできません` });
       if (rawPw.length > 0 && isPasswordReused(`user:${id}`, rawPw, prevUser?.passwordHash)) return res.status(400).json({ error: `ユーザー「${name}」は直近${PASSWORD_HISTORY_LIMIT}回に使用したパスワードを再利用できません` });
 
       let passwordHash;
@@ -1294,7 +1645,8 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
         passwordHash = prevUser ? prevUser.passwordHash : hashPassword(ENV_APP_PASSWORD);
       }
 
-      sanitized.push({ id, name, password: passwordHash, passwordHash, tokenVersion: prevUser ? prevUser.tokenVersion : 1, newPlainPw: rawPw.length > 0 ? rawPw : '' });
+      const pwChangedAt = rawPw.length > 0 ? getTodayJST() : (prevUser?.pwChangedAt || getTodayJST());
+      sanitized.push({ id, name, role, suspended, pwChangedAt, password: passwordHash, passwordHash, tokenVersion: prevUser ? prevUser.tokenVersion : 1, newPlainPw: rawPw.length > 0 ? rawPw : '' });
     }
 
     if (!sanitized.some((u) => u.id === 'default')) sanitized[0] = { ...sanitized[0], id: 'default' };
@@ -1307,12 +1659,17 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
         db.prepare('DELETE FROM upload_owners WHERE user_id = ?').run(oldU.id);
         db.prepare('DELETE FROM settled_card_bills WHERE user_id = ?').run(oldU.id);
         db.prepare('DELETE FROM split_settlements WHERE user_id = ?').run(oldU.id);
+        db.prepare('DELETE FROM active_sessions WHERE user_id = ?').run(oldU.id);
         db.prepare('DELETE FROM password_history WHERE scope_key = ?').run(`user:${oldU.id}`);
         writeAuditLog(req, 'USER_DELETED', `ユーザー「${oldU.name}」(${oldU.id}) を削除`);
       }
     }
 
-    updates.users = sanitized.map(({ id, name, password }) => ({ id, name, password }));
+    for (const su of sanitized) {
+      if (su.suspended) db.prepare('UPDATE active_sessions SET revoked = 1 WHERE user_id = ?').run(su.id);
+    }
+
+    updates.users = sanitized.map(({ id, name, role, suspended, pwChangedAt, password }) => ({ id, name, role, suspended, pwChangedAt, password }));
     upsertUserProfiles(sanitized, bumpedUserIds);
     for (const u of sanitized) { if (u.newPlainPw) recordPasswordHistory(`user:${u.id}`, u.passwordHash); }
   }
@@ -1328,9 +1685,11 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
   if (typeof body.newAdminPassword === 'string' && body.newAdminPassword.trim().length > 0) {
     const nextAdminPw = body.newAdminPassword.trim();
     if (nextAdminPw.length < MIN_PASSWORD_LENGTH) return res.status(400).json({ error: `管理パスワードは${MIN_PASSWORD_LENGTH}文字以上にしてください` });
+    if (isWeakCommonPassword(nextAdminPw)) return res.status(400).json({ error: '推測されやすい一般的な管理パスワードは使用できません' });
     if (isPasswordReused('admin', nextAdminPw, currentSettings.adminPassword)) return res.status(400).json({ error: `管理パスワードは直近${PASSWORD_HISTORY_LIMIT}回に使用したものを再利用できません` });
     const nextAdminHash = hashPassword(nextAdminPw);
     updates.adminPassword = nextAdminHash;
+    updates.adminPwChangedAt = getTodayJST();
     recordPasswordHistory('admin', nextAdminHash);
   }
 
@@ -1382,6 +1741,100 @@ app.post('/api/admin/cleanup-images', requireAdmin, (req, res) => {
   res.json({ ok: true, deleted });
 });
 
+// --- ウォレット（口座・電子マネー・現金残高）API ---
+app.get('/api/wallets', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  res.json(db.prepare('SELECT * FROM wallets WHERE user_id = ? ORDER BY created_at ASC').all(userId));
+});
+
+app.post('/api/wallets', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  const name = cleanStr(req.body?.name, 50);
+  const kind = cleanStr(req.body?.kind || '現金', 30);
+  const balance = clampInt(req.body?.balance ?? 0, -1000000000, 1000000000, 0);
+  if (!name) return res.status(400).json({ error: '口座・ウォレット名を入力してください' });
+  const id = `w_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+  db.prepare('INSERT INTO wallets (id, user_id, name, kind, balance, updated_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)').run(id, userId, name, kind, balance);
+  broadcastUpdate('all', userId);
+  res.status(201).json({ ok: true, id });
+});
+
+app.patch('/api/wallets/:id', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  const id = cleanStr(req.params.id, 60);
+  const row = db.prepare('SELECT balance FROM wallets WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!row) return res.status(404).json({ error: 'ウォレットが見つかりません' });
+  let nextBal = Number(row.balance) || 0;
+  if (typeof req.body?.delta === 'number' && Number.isFinite(req.body.delta)) {
+    nextBal = clampInt(nextBal + Math.round(req.body.delta), -1000000000, 1000000000, nextBal);
+  } else if (req.body?.balance !== undefined) {
+    nextBal = clampInt(req.body.balance, -1000000000, 1000000000, nextBal);
+  }
+  db.prepare('UPDATE wallets SET balance = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?').run(nextBal, id, userId);
+  broadcastUpdate('all', userId);
+  res.json({ ok: true, balance: nextBal });
+});
+
+app.delete('/api/wallets/:id', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  db.prepare('DELETE FROM wallets WHERE id = ? AND user_id = ?').run(cleanStr(req.params.id, 60), userId);
+  broadcastUpdate('all', userId);
+  res.json({ ok: true });
+});
+
+// --- サブスクリプション契約管理 API ---
+app.get('/api/subscriptions', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  res.json(db.prepare('SELECT * FROM subscriptions WHERE user_id = ? ORDER BY next_billing_date ASC, created_at DESC').all(userId));
+});
+
+app.post('/api/subscriptions', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  const name = cleanStr(req.body?.name, 80);
+  const amount = clampInt(req.body?.amount, 1, 100000000, 0);
+  const cycle = req.body?.cycle === 'yearly' ? 'yearly' : 'monthly';
+  const nextBillingDate = isValidDateStr(req.body?.nextBillingDate) ? req.body.nextBillingDate : getTodayJST();
+  const paymentMethod = cleanStr(req.body?.paymentMethod || 'クレジットカード', 30);
+  const memo = cleanStr(req.body?.memo || '', 150);
+  if (!name || amount <= 0) return res.status(400).json({ error: 'サービス名と金額（1円以上）を入力してください' });
+  const id = `sub_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+  db.prepare('INSERT INTO subscriptions (id, user_id, name, amount, cycle, next_billing_date, payment_method, memo) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, userId, name, amount, cycle, nextBillingDate, paymentMethod, memo);
+  broadcastUpdate('all', userId);
+  res.status(201).json({ ok: true, id });
+});
+
+app.delete('/api/subscriptions/:id', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  db.prepare('DELETE FROM subscriptions WHERE id = ? AND user_id = ?').run(cleanStr(req.params.id, 60), userId);
+  broadcastUpdate('all', userId);
+  res.json({ ok: true });
+});
+
+// --- カレンダー自由メモ API ---
+app.get('/api/calendar-notes', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  res.json(db.prepare('SELECT * FROM calendar_notes WHERE user_id = ? ORDER BY date ASC, created_at ASC').all(userId));
+});
+
+app.post('/api/calendar-notes', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  const date = isValidDateStr(req.body?.date) ? req.body.date : getTodayJST();
+  const title = cleanStr(req.body?.title, 100);
+  const kind = cleanStr(req.body?.kind || '予定', 20);
+  if (!title) return res.status(400).json({ error: '予定・メモ内容を入力してください' });
+  const id = `cn_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+  db.prepare('INSERT INTO calendar_notes (id, user_id, date, title, kind) VALUES (?, ?, ?, ?, ?)').run(id, userId, date, title, kind);
+  broadcastUpdate('all', userId);
+  res.status(201).json({ ok: true, id });
+});
+
+app.delete('/api/calendar-notes/:id', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  db.prepare('DELETE FROM calendar_notes WHERE id = ? AND user_id = ?').run(cleanStr(req.params.id, 60), userId);
+  broadcastUpdate('all', userId);
+  res.json({ ok: true });
+});
+
 // --- 立替精算 精算済記録 API ---
 app.get('/api/settlements', requireAuth, (req, res) => {
   const userId = resolveUserId(req);
@@ -1392,9 +1845,13 @@ app.get('/api/settlements', requireAuth, (req, res) => {
 app.post('/api/settlements', requireAuth, (req, res) => {
   const userId = resolveUserId(req);
   const settledDate = isValidDateStr(req.body?.settledDate) ? req.body.settledDate : getTodayJST();
-  const memo = cleanStr(req.body?.memo || '精算完了', 150);
+  const fromPayer = cleanStr(req.body?.fromPayer, 30);
+  const toPayer = cleanStr(req.body?.toPayer, 30);
+  const amount = clampInt(req.body?.amount, 0, 1000000000, 0);
+  const defaultMemo = (fromPayer && toPayer && amount > 0) ? `${fromPayer} → ${toPayer} (${amount.toLocaleString()}円) 精算済` : '精算完了';
+  const memo = cleanStr(req.body?.memo || defaultMemo, 150);
   const id = `settle_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-  db.prepare('INSERT INTO split_settlements (id, user_id, settled_date, memo) VALUES (?, ?, ?, ?)').run(id, userId, settledDate, memo);
+  db.prepare('INSERT INTO split_settlements (id, user_id, settled_date, from_payer, to_payer, amount, memo) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, userId, settledDate, fromPayer, toPayer, amount, memo);
   writeAuditLog(req, 'SPLIT_SETTLEMENT_CREATE', `[${userId}] 精算日=${settledDate} ${memo}`);
   broadcastUpdate('all', userId);
   res.status(201).json({ ok: true, id });
@@ -1538,9 +1995,12 @@ app.put('/api/incomes/:id', requireAuth, (req, res) => {
 
 app.delete('/api/incomes/:id', requireAuth, (req, res) => {
   const userId = resolveUserId(req);
-  const existing = db.prepare('SELECT date, title, amount FROM incomes WHERE id = ? AND user_id = ?').get(req.params.id, userId);
-  db.prepare('DELETE FROM incomes WHERE id = ? AND user_id = ?').run(req.params.id, userId);
-  if (existing) writeAuditLog(req, 'INCOME_DELETE', `[${userId}] ${existing.date} ${existing.title} ¥${existing.amount}`);
+  const existing = db.prepare('SELECT id, date, title, amount, category, receiver, memo FROM incomes WHERE id = ? AND user_id = ?').get(req.params.id, userId);
+  if (existing) {
+    moveToTrash(userId, 'income', existing);
+    db.prepare('DELETE FROM incomes WHERE id = ? AND user_id = ?').run(req.params.id, userId);
+    writeAuditLog(req, 'INCOME_DELETE', `[${userId}] ${existing.date} ${existing.title} ¥${existing.amount}（ゴミ箱へ移動）`);
+  }
   broadcastUpdate('incomes', userId);
   res.json({ ok: true });
 });
@@ -1592,7 +2052,7 @@ app.post('/api/recurring', requireAuth, (req, res) => {
   const cleanTitle = cleanStr(title, 80), numAmount = clampInt(amount, 0, 100000000, 0);
   if (!cleanTitle || numAmount <= 0) return res.status(400).json({ error: '項目名と金額（1円以上）は必須です' });
   const id = `rec_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, dom = clampInt(dayOfMonth, 1, 31, 1);
-  db.prepare('INSERT INTO recurring_expenses (id, user_id, title, store, amount, day_of_month, payer, payment_method, category, active, last_posted_ym) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, \'\')')
+  db.prepare('INSERT INTO recurring_expenses (id, user_id, title, store, amount, day_of_month, payer, payment_method, category, active, last_posted_ym) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, "")')
     .run(id, userId, cleanTitle, cleanStr(store || cleanTitle, 80), numAmount, dom, cleanStr(payer, 30) || '自分', cleanStr(paymentMethod, 30) || 'クレジットカード', cleanStr(category, 30) || '固定費・サブスク');
   writeAuditLog(req, 'RECURRING_CREATE', `[${userId}] 毎月${dom}日 ${cleanTitle} ¥${numAmount}`);
   broadcastUpdate('recurring', userId);
@@ -1620,6 +2080,15 @@ app.patch('/api/recurring/:id', requireAuth, (req, res) => {
     broadcastUpdate('recurring', userId);
   }
   res.json({ ok: true });
+});
+
+app.post('/api/recurring/:id/skip-month', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  const ym = getTodayJST().slice(0, 7);
+  db.prepare('UPDATE recurring_expenses SET last_posted_ym = ? WHERE id = ? AND user_id = ?').run(ym, req.params.id, userId);
+  writeAuditLog(req, 'RECURRING_SKIP_MONTH', `[${userId}] ${ym} 固定費スキップ`);
+  broadcastUpdate('recurring', userId);
+  res.json({ ok: true, skippedYm: ym });
 });
 
 app.delete('/api/recurring/:id', requireAuth, (req, res) => {
@@ -1671,7 +2140,7 @@ app.post('/api/recurring-incomes', requireAuth, (req, res) => {
   const cleanTitle = cleanStr(title, 80), numAmount = clampInt(amount, 0, 1000000000, 0);
   if (!cleanTitle || numAmount <= 0) return res.status(400).json({ error: '項目名と金額（1円以上）は必須です' });
   const id = `rinc_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, dom = clampInt(dayOfMonth, 1, 31, 25);
-  db.prepare('INSERT INTO recurring_incomes (id, user_id, title, category, amount, day_of_month, receiver, memo, active, last_posted_ym) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, \'\')')
+  db.prepare('INSERT INTO recurring_incomes (id, user_id, title, category, amount, day_of_month, receiver, memo, active, last_posted_ym) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, "")')
     .run(id, userId, cleanTitle, cleanStr(category, 30) || '給与・バイト', numAmount, dom, cleanStr(receiver, 30) || '自分', cleanStr(memo, 200));
   writeAuditLog(req, 'RECURRING_INCOME_CREATE', `[${userId}] 毎月${dom}日 ${cleanTitle} +¥${numAmount}`);
   broadcastUpdate('recurring_incomes', userId);
@@ -1699,6 +2168,15 @@ app.patch('/api/recurring-incomes/:id', requireAuth, (req, res) => {
     broadcastUpdate('recurring_incomes', userId);
   }
   res.json({ ok: true });
+});
+
+app.post('/api/recurring-incomes/:id/skip-month', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  const ym = getTodayJST().slice(0, 7);
+  db.prepare('UPDATE recurring_incomes SET last_posted_ym = ? WHERE id = ? AND user_id = ?').run(ym, req.params.id, userId);
+  writeAuditLog(req, 'RECURRING_INC_SKIP_MONTH', `[${userId}] ${ym} 定期収入スキップ`);
+  broadcastUpdate('recurring_incomes', userId);
+  res.json({ ok: true, skippedYm: ym });
 });
 
 app.delete('/api/recurring-incomes/:id', requireAuth, (req, res) => {
@@ -1770,6 +2248,7 @@ function getAllReceipts(userId = 'default') {
     taxType: r.tax_type || '内税', tax8Base: r.tax8_base ?? '', tax8Amount: r.tax8_amount ?? '',
     tax10Base: r.tax10_base ?? '', tax10Amount: r.tax10_amount ?? '',
     manualTotal: r.manual_total === null ? '' : r.manual_total,
+    warrantyUntil: r.warranty_until || '', serialNumber: r.serial_number || '',
     memo: r.memo || '', imagePath: r.image_path || '', isDraft: Boolean(r.is_draft),
     items: byReceipt.get(r.id) || []
   }));
@@ -1855,17 +2334,18 @@ const insertReceiptTx = db.transaction((receipt) => {
   const safePay = validPays.has(rawPay) ? rawPay : (uPrefs.defaultPayment || [...validPays][0] || '現金');
   const dateClean = isValidDateStr(receipt.date) ? receipt.date : getTodayJST();
   const imgClean = sanitizeImagePathForUser(receipt.imagePath, userId);
+  const warrantyClean = receipt.warrantyUntil && isValidDateStr(receipt.warrantyUntil) ? receipt.warrantyUntil : '';
 
   db.prepare(`
-    INSERT INTO receipts (id, user_id, date, store, payer, payment_method, overall_discount, overall_discount_reason, reward_points, tax_type, tax8_base, tax8_amount, tax10_base, tax10_amount, manual_total, memo, image_path, is_draft)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO receipts (id, user_id, date, store, payer, payment_method, overall_discount, overall_discount_reason, reward_points, tax_type, tax8_base, tax8_amount, tax10_base, tax10_amount, manual_total, warranty_until, serial_number, memo, image_path, is_draft)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     receipt.id, userId, dateClean, cleanStr(receipt.store, 80), cleanStr(receipt.payer, 30) || '自分', safePay,
     clampInt(receipt.overallDiscount, 0, 100000000, 0), cleanStr(receipt.overallDiscountReason, 100),
     clampInt(receipt.rewardPoints, 0, 10000000, 0),
     receipt.taxType === '外税' ? '外税' : '内税', toNullableInt(receipt.tax8Base), toNullableInt(receipt.tax8Amount),
     toNullableInt(receipt.tax10Base), toNullableInt(receipt.tax10Amount), toNullableInt(receipt.manualTotal),
-    cleanStr(receipt.memo, 300), imgClean, receipt.isDraft ? 1 : 0
+    warrantyClean, cleanStr(receipt.serialNumber, 100), cleanStr(receipt.memo, 300), imgClean, receipt.isDraft ? 1 : 0
   );
   saveReceiptItems(receipt.id, dateClean, receipt.items, userId);
 });
@@ -1877,10 +2357,11 @@ const updateReceiptTx = db.transaction((id, receipt, userId = 'default') => {
   const safePay = validPays.has(rawPay) ? rawPay : (uPrefs.defaultPayment || [...validPays][0] || '現金');
   const dateClean = isValidDateStr(receipt.date) ? receipt.date : getTodayJST();
   const imgClean = sanitizeImagePathForUser(receipt.imagePath, userId);
+  const warrantyClean = receipt.warrantyUntil && isValidDateStr(receipt.warrantyUntil) ? receipt.warrantyUntil : '';
 
   db.prepare(`
     UPDATE receipts SET date = ?, store = ?, payer = ?, payment_method = ?, overall_discount = ?, overall_discount_reason = ?, reward_points = ?,
-      tax_type = ?, tax8_base = ?, tax8_amount = ?, tax10_base = ?, tax10_amount = ?, manual_total = ?, memo = ?, image_path = ?, is_draft = ?
+      tax_type = ?, tax8_base = ?, tax8_amount = ?, tax10_base = ?, tax10_amount = ?, manual_total = ?, warranty_until = ?, serial_number = ?, memo = ?, image_path = ?, is_draft = ?
     WHERE id = ? AND user_id = ?
   `).run(
     dateClean, cleanStr(receipt.store, 80), cleanStr(receipt.payer, 30) || '自分', safePay,
@@ -1888,7 +2369,7 @@ const updateReceiptTx = db.transaction((id, receipt, userId = 'default') => {
     clampInt(receipt.rewardPoints, 0, 10000000, 0),
     receipt.taxType === '外税' ? '外税' : '内税', toNullableInt(receipt.tax8Base), toNullableInt(receipt.tax8Amount),
     toNullableInt(receipt.tax10Base), toNullableInt(receipt.tax10Amount), toNullableInt(receipt.manualTotal),
-    cleanStr(receipt.memo, 300), imgClean, receipt.isDraft ? 1 : 0, id, userId
+    warrantyClean, cleanStr(receipt.serialNumber, 100), cleanStr(receipt.memo, 300), imgClean, receipt.isDraft ? 1 : 0, id, userId
   );
   db.prepare('DELETE FROM items WHERE receipt_id = ?').run(id);
   saveReceiptItems(id, dateClean, receipt.items, userId);
@@ -1935,7 +2416,9 @@ app.post('/api/ocr', requireAuth, heavyAiLimiter, async (req, res) => {
     }
     const s = getAppSettings(), uPrefs = getUserSettings(userId);
     const targetEngine = ['transformers', 'tesseract'].includes(engine) ? engine : s.ocrEngine;
-    const result = await withTimeout(recognizeReceipt(fullPath, targetEngine, { maxSide: Number(s.ocrMaxSide) || 1260, categories: uPrefs.categories, paymentMethods: uPrefs.paymentMethods }), OCR_TIMEOUT_MS, 'OCR解析');
+    const knownStores = db.prepare('SELECT DISTINCT store FROM receipts WHERE user_id = ?').all(userId).map((r) => r.store).filter(Boolean);
+    const knownItems = db.prepare('SELECT DISTINCT i.name FROM items i INNER JOIN receipts r ON i.receipt_id = r.id WHERE r.user_id = ?').all(userId).map((r) => r.name).filter(Boolean);
+    const result = await withTimeout(recognizeReceipt(fullPath, targetEngine, { maxSide: Number(s.ocrMaxSide) || 1260, categories: uPrefs.categories, paymentMethods: uPrefs.paymentMethods, knownStores, knownItems }), OCR_TIMEOUT_MS, 'OCR解析');
     res.json(result);
   } catch (err) {
     console.error('[OCR Error]', err.message);
@@ -1962,7 +2445,7 @@ app.post('/api/ai-diagnose', requireAuth, heavyAiLimiter, async (req, res) => {
   } catch (err) { console.error('[AI Diagnose Error]', err.message); res.status(500).json({ error: err.message || 'AI家計診断に失敗しました' }); }
 });
 
-// --- レシート・棚卸しアーカイブ API ---
+// --- レシート・ゴミ箱・棚卸しアーカイブ API ---
 app.get('/api/receipts', requireAuth, (req, res) => { res.json(getAllReceipts(resolveUserId(req))); });
 
 app.post('/api/receipts', requireAuth, (req, res) => {
@@ -1989,11 +2472,56 @@ app.put('/api/receipts/:id', requireAuth, (req, res) => {
 
 app.delete('/api/receipts/:id', requireAuth, (req, res) => {
   const userId = resolveUserId(req), { id } = req.params;
-  const existing = db.prepare('SELECT date, store, image_path FROM receipts WHERE id = ? AND user_id = ?').get(id, userId);
-  db.prepare('DELETE FROM receipts WHERE id = ? AND user_id = ?').run(id, userId);
-  if (existing?.image_path) deleteImageFileIfUnused(existing.image_path);
-  if (existing) writeAuditLog(req, 'RECEIPT_DELETE', `[${userId}] ${existing.date} ${existing.store}`);
+  const allForUser = getAllReceipts(userId);
+  const target = allForUser.find((r) => r.id === id);
+  if (target) {
+    moveToTrash(userId, 'receipt', target);
+    db.prepare('DELETE FROM receipts WHERE id = ? AND user_id = ?').run(id, userId);
+    writeAuditLog(req, 'RECEIPT_DELETE', `[${userId}] ${target.date} ${target.store}（ゴミ箱へ移動）`);
+  }
   broadcastUpdate('receipts', userId); res.json({ ok: true });
+});
+
+app.get('/api/trash', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  const rows = db.prepare('SELECT * FROM deleted_trash WHERE user_id = ? ORDER BY deleted_at DESC LIMIT 100').all(userId);
+  res.json(rows.map((r) => {
+    let payload = {};
+    try { payload = JSON.parse(r.payload_json); } catch {}
+    return { id: r.id, kind: r.kind, deletedAt: r.deleted_at, payload };
+  }));
+});
+
+app.post('/api/trash/:id/restore', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  const tid = cleanStr(req.params.id, 60);
+  const row = db.prepare('SELECT * FROM deleted_trash WHERE id = ? AND user_id = ?').get(tid, userId);
+  if (!row) return res.status(404).json({ error: 'ゴミ箱データが見つかりません' });
+  let payload = {};
+  try { payload = JSON.parse(row.payload_json); } catch {}
+  if (row.kind === 'receipt' && payload.id) {
+    const restored = { ...payload, id: payload.id || `r_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, userId };
+    insertReceiptTx(restored);
+  } else if (row.kind === 'income' && payload.title) {
+    db.prepare('INSERT INTO incomes (id, user_id, date, title, category, amount, receiver, memo) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(payload.id || `inc_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, userId, payload.date || getTodayJST(), payload.title, payload.category || '給与・バイト', clampInt(payload.amount, 0, 1000000000, 0), payload.receiver || '自分', payload.memo || '');
+  }
+  db.prepare('DELETE FROM deleted_trash WHERE id = ? AND user_id = ?').run(tid, userId);
+  writeAuditLog(req, 'TRASH_RESTORE', `[${userId}] ゴミ箱から復元 (${row.kind})`);
+  broadcastUpdate('all', userId);
+  res.json({ ok: true });
+});
+
+app.delete('/api/trash/:id', requireAuth, (req, res) => {
+  const userId = resolveUserId(req);
+  const tid = cleanStr(req.params.id, 60);
+  const row = db.prepare('SELECT * FROM deleted_trash WHERE id = ? AND user_id = ?').get(tid, userId);
+  if (row && row.kind === 'receipt') {
+    try { const p = JSON.parse(row.payload_json); if (p.imagePath) deleteImageFileIfUnused(p.imagePath); } catch {}
+  }
+  db.prepare('DELETE FROM deleted_trash WHERE id = ? AND user_id = ?').run(tid, userId);
+  broadcastUpdate('all', userId);
+  res.json({ ok: true });
 });
 
 app.post('/api/items/archive-finished', requireAuth, (req, res) => {
@@ -2025,7 +2553,7 @@ app.patch('/api/receipts/:receiptId/items/:itemId', requireAuth, (req, res) => {
   broadcastUpdate('receipts', userId); res.json({ ok: true, remainingQty: nextRem, status });
 });
 
-// --- インポートドライラン＆実行 ---
+// --- インポートドライラン＆重複検知＆実行 ---
 function analyzeImportPayload(data, userId) {
   const receiptList = Array.isArray(data) ? data : (Array.isArray(data?.receipts) ? data.receipts : null);
   const incomeList = Array.isArray(data?.incomes) ? data.incomes : [];
@@ -2038,14 +2566,20 @@ function analyzeImportPayload(data, userId) {
   const uPrefs = getUserSettings(userId);
   const knownCats = new Set(uPrefs.categories || DEFAULT_USER_PREFS.categories);
   const knownPays = new Set(uPrefs.paymentMethods || DEFAULT_USER_PREFS.paymentMethods);
+  const existingReceipts = getAllReceipts(userId);
+  const existingSignatures = new Set(existingReceipts.map((er) => `${er.date}|${er.store}|${er.manualTotal ?? ''}`));
   const unknownCategories = new Set(), unknownPayments = new Set();
-  let newReceipts = 0, updateReceipts = 0;
+  let newReceipts = 0, updateReceipts = 0, likelyDuplicates = 0;
 
   for (const r of receiptList) {
     if (!r || typeof r !== 'object' || !cleanStr(r.store, 80)) continue;
     const rid = cleanStr(r.id, 40);
     if (rid && db.prepare('SELECT 1 FROM receipts WHERE id = ? AND user_id = ?').get(rid, userId)) updateReceipts++;
-    else newReceipts++;
+    else {
+      newReceipts++;
+      const sig = `${cleanStr(r.date, 10)}|${cleanStr(r.store, 80)}|${r.manualTotal ?? ''}`;
+      if (existingSignatures.has(sig)) likelyDuplicates++;
+    }
     if (r.paymentMethod && !knownPays.has(cleanStr(r.paymentMethod, 30))) unknownPayments.add(cleanStr(r.paymentMethod, 30));
     for (const it of (r.items || [])) {
       if (it?.category && !knownCats.has(cleanStr(it.category, 30))) unknownCategories.add(cleanStr(it.category, 30));
@@ -2056,6 +2590,7 @@ function analyzeImportPayload(data, userId) {
     validReceipts: newReceipts + updateReceipts,
     newReceipts,
     updateReceipts,
+    likelyDuplicates,
     incomesCount: incomeList.length,
     stocksCount: stockList.length,
     goalsCount: goalList.length,
@@ -2116,16 +2651,17 @@ app.post('/api/import', requireAdmin, (req, res) => {
   broadcastUpdate('all', userId); res.json({ ok: true });
 });
 
-app.delete('/api/receipts', requireAdmin, (req, res) => {
+app.delete('/api/receipts', requireAdmin, async (req, res) => {
   if (!verifyAdminReauth(req)) return res.status(401).json({ error: '再認証用の管理パスワードが正しくありません' });
+  const snapName = await runBackup('pre_reset').catch(() => '');
   const userId = resolveUserId(req);
   const reason = cleanStr(req.body?.reason, 120);
   const imgs = db.prepare("SELECT image_path FROM receipts WHERE user_id = ? AND image_path != ''").all(userId);
   db.prepare('DELETE FROM receipts WHERE user_id = ?').run(userId);
   db.prepare('DELETE FROM incomes WHERE user_id = ?').run(userId);
   for (const r of imgs) deleteImageFileIfUnused(r.image_path);
-  writeAuditLog(req, 'DATA_RESET_ALL', `[${userId}] 全レシート・全収入データを削除${reason ? `（理由: ${reason}）` : ''}`);
-  broadcastUpdate('all', userId); res.json({ ok: true });
+  writeAuditLog(req, 'DATA_RESET_ALL', `[${userId}] 全レシート・全収入データを削除${snapName ? ` [事前退避:${snapName}]` : ''}${reason ? `（理由: ${reason}）` : ''}`);
+  broadcastUpdate('all', userId); res.json({ ok: true, snapshot: snapName });
 });
 
 // --- 買い物リスト API ---
@@ -2136,22 +2672,23 @@ app.get('/api/shopping', requireAuth, (req, res) => {
 
 app.post('/api/shopping', requireAuth, (req, res) => {
   const userId = resolveUserId(req);
-  const { janCode = '', name, note = '', targetPrice = null, priority = 'normal', plannedDate = '', category = 'その他', storage = '冷蔵', qty = 1 } = req.body || {};
+  const { janCode = '', name, note = '', targetPrice = null, priority = 'normal', plannedDate = '', assignee = '', category = 'その他', storage = '冷蔵', qty = 1 } = req.body || {};
   const cleanName = cleanStr(name, 80);
   if (!cleanName) return res.status(400).json({ error: '商品名を入力してください' });
   const id = `s_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
   const tp = targetPrice === '' || targetPrice === null || targetPrice === undefined || isNaN(Number(targetPrice)) ? null : clampInt(targetPrice, 0, 10000000, 0);
   const prio = ['high', 'normal', 'low'].includes(priority) ? priority : 'normal';
   const pDate = plannedDate && isValidDateStr(plannedDate) ? plannedDate : '';
-  db.prepare('INSERT INTO shopping_list (id, user_id, jan_code, name, note, target_price, priority, planned_date, category, storage, qty, checked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)')
-    .run(id, userId, cleanStr(janCode, 32), cleanName, cleanStr(note, 150), tp, prio, pDate, cleanStr(category, 30) || 'その他', cleanStr(storage, 20) || '冷蔵', clampInt(qty, 1, 9999, 1));
+  db.prepare('INSERT INTO shopping_list (id, user_id, jan_code, name, note, target_price, priority, planned_date, assignee, category, storage, qty, checked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)')
+    .run(id, userId, cleanStr(janCode, 32), cleanName, cleanStr(note, 150), tp, prio, pDate, cleanStr(assignee, 30), cleanStr(category, 30) || 'その他', cleanStr(storage, 20) || '冷蔵', clampInt(qty, 1, 9999, 1));
   broadcastUpdate('shopping', userId); res.status(201).json({ id });
 });
 
 app.patch('/api/shopping/:id', requireAuth, (req, res) => {
-  const userId = resolveUserId(req), { id } = req.params, { checked, qty } = req.body || {};
+  const userId = resolveUserId(req), { id } = req.params, { checked, qty, assignee } = req.body || {};
   if (typeof checked === 'boolean') db.prepare('UPDATE shopping_list SET checked = ? WHERE id = ? AND user_id = ?').run(checked ? 1 : 0, id, userId);
   if (qty !== undefined) db.prepare('UPDATE shopping_list SET qty = ? WHERE id = ? AND user_id = ?').run(clampInt(qty, 1, 9999, 1), id, userId);
+  if (assignee !== undefined) db.prepare('UPDATE shopping_list SET assignee = ? WHERE id = ? AND user_id = ?').run(cleanStr(assignee, 30), id, userId);
   broadcastUpdate('shopping', userId); res.json({ ok: true });
 });
 
@@ -2168,7 +2705,7 @@ app.delete('/api/shopping', requireAuth, (req, res) => {
   broadcastUpdate('shopping', userId); res.json({ ok: true });
 });
 
-// --- フルバックアップ・自動検証・復号検証・リストア ---
+// --- フルバックアップ・自動検証・外部転送・差分プレビュー・リストア ---
 function encryptBufferAesGcm(plainBuf, passphrase) {
   const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12), key = crypto.scryptSync(passphrase, salt, 32);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
@@ -2225,25 +2762,41 @@ function inspectBackupFile(filename, passphraseInput = '') {
     const check = tempDb.pragma('integrity_check');
     const rCount = tempDb.prepare('SELECT COUNT(*) AS c FROM receipts').get().c;
     const iCount = tempDb.prepare('SELECT COUNT(*) AS c FROM incomes').get().c;
+    const curRCount = db.prepare('SELECT COUNT(*) AS c FROM receipts').get().c;
+    const curICount = db.prepare('SELECT COUNT(*) AS c FROM incomes').get().c;
     tempDb.close();
     const ok = Array.isArray(check) && check.length === 1 && String(check[0]?.integrity_check || '').toLowerCase() === 'ok';
     if (!ok) return { error: 'SQLite整合性チェックに失敗しました' };
-    return { ok: true, filename: safeName, wasEncrypted, imageCount, archiveCreatedAt, receiptsCount: rCount, incomesCount: iCount, stageDbPath: stageDb };
+    return { ok: true, filename: safeName, wasEncrypted, imageCount, archiveCreatedAt, receiptsCount: rCount, incomesCount: iCount, currentReceiptsCount: curRCount, currentIncomesCount: curICount, stageDbPath: stageDb };
   } catch (err) {
     try { fs.unlinkSync(stageDb); } catch {}
     return { error: `検証エラー: ${err.message}` };
   }
 }
 
-async function runBackup() {
+function mirrorBackupToExternalDir(fileName, buf) {
+  if (!BACKUP_MIRROR_DIR) return false;
+  try {
+    fs.mkdirSync(BACKUP_MIRROR_DIR, { recursive: true });
+    const out = path.join(BACKUP_MIRROR_DIR, fileName);
+    fs.writeFileSync(out, buf);
+    hardenFilePermissions(out);
+    return true;
+  } catch (err) {
+    console.warn('[Backup Mirror Warning]', err.message);
+    return false;
+  }
+}
+
+async function runBackup(prefix = 'receipts') {
   fs.mkdirSync(BACKUP_DIR, { recursive: true }); hardenDirPermissions(BACKUP_DIR); runDbIntegrityCheck();
   const now = new Date();
   const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
-  const rawDbTemp = path.join(BACKUP_DIR, `.tmp_receipts_${stamp}.db`);
+  const rawDbTemp = path.join(BACKUP_DIR, `.tmp_${prefix}_${stamp}.db`);
   await db.backup(rawDbTemp);
   let finalBuf = buildFullArchiveBuffer(rawDbTemp);
   try { fs.unlinkSync(rawDbTemp); } catch {}
-  let finalName = `receipts_${stamp}.rmbak`;
+  let finalName = `${prefix}_${stamp}.rmbak`;
   if (BACKUP_ENCRYPT_KEY) { finalBuf = encryptBufferAesGcm(finalBuf, BACKUP_ENCRYPT_KEY); finalName = `${finalName}.enc`; }
   const outPath = path.join(BACKUP_DIR, finalName);
   fs.writeFileSync(outPath, finalBuf); hardenFilePermissions(outPath);
@@ -2255,13 +2808,15 @@ async function runBackup() {
     throw new Error(`作成したバックアップの自動検証に失敗しました: ${verified.error}`);
   }
 
+  mirrorBackupToExternalDir(finalName, finalBuf);
+
   const files = fs.readdirSync(BACKUP_DIR).filter((f) => !f.startsWith('.tmp_') && (f.endsWith('.db') || f.endsWith('.enc') || f.endsWith('.rmbak'))).sort().reverse();
   files.slice(BACKUP_MAX_FILES).forEach((f) => { try { fs.unlinkSync(path.join(BACKUP_DIR, f)); } catch {} });
   return finalName;
 }
 
 app.post('/api/admin/backup', requireAdmin, async (req, res) => {
-  try { const filename = await runBackup(); writeAuditLog(req, 'BACKUP_CREATE', `${filename} (自動検証OK)`); res.json({ ok: true, filename, verified: true }); }
+  try { const filename = await runBackup(); writeAuditLog(req, 'BACKUP_CREATE', `${filename} (自動検証OK)`); res.json({ ok: true, filename, verified: true, mirrored: Boolean(BACKUP_MIRROR_DIR) }); }
   catch (err) { console.error('[Backup Error]', err.message); res.status(500).json({ error: err.message || 'バックアップに失敗しました' }); }
 });
 
@@ -2288,6 +2843,7 @@ app.post('/api/admin/restore', requireAdmin, async (req, res) => {
     if (info.stageDbPath) { try { fs.unlinkSync(info.stageDbPath); } catch {} }
     return res.status(400).json({ error: info.error });
   }
+  const snapName = await runBackup('pre_restore').catch(() => '');
   const reason = cleanStr(req.body?.reason, 120);
   try {
     const buf = decryptBufferAesGcm(fs.readFileSync(path.join(BACKUP_DIR, info.filename)), String(req.body?.passphrase || BACKUP_ENCRYPT_KEY || '').trim());
@@ -2306,7 +2862,7 @@ app.post('/api/admin/restore', requireAdmin, async (req, res) => {
     liveRestore.close();
     try { fs.unlinkSync(info.stageDbPath); } catch {}
     ['', '-wal', '-shm'].forEach((suffix) => { const p = `${DB_PATH}${suffix}`; if (fs.existsSync(p)) hardenFilePermissions(p); });
-    writeAuditLog(req, 'BACKUP_RESTORE', `ファイル=${info.filename}${reason ? `（理由: ${reason}）` : ''}`);
+    writeAuditLog(req, 'BACKUP_RESTORE', `ファイル=${info.filename}${snapName ? ` [事前退避:${snapName}]` : ''}${reason ? `（理由: ${reason}）` : ''}`);
     broadcastUpdate('all');
     res.json({ ok: true, message: 'バックアップからDBと画像を復元しました。' });
   } catch (err) {
@@ -2344,8 +2900,9 @@ const server = app.listen(PORT, BIND_HOST, () => {
   console.log(`ローカルアクセス     : http://localhost:${PORT}`);
   getLanAddresses().forEach((ip) => console.log(`他端末アクセス       : http://${ip}:${PORT}`));
   console.log(`Webログイン認証      : ${s.requireAppAuth ? '有効 (scryptハッシュ認証)' : '無効'}`);
+  console.log(`2段階認証 (TOTP)     : ${s.totpEnabled ? '有効' : '無効'}`);
   console.log(`パスワード最低長     : ${MIN_PASSWORD_LENGTH}文字 / 履歴制限:${PASSWORD_HISTORY_LIMIT}世代`);
-  console.log(`バックアップ先       : ${BACKUP_DIR} (最大${BACKUP_MAX_FILES}世代 / 暗号化:${BACKUP_ENCRYPT_KEY ? '有効' : '無効'})`);
+  console.log(`バックアップ先       : ${BACKUP_DIR} (最大${BACKUP_MAX_FILES}世代 / 暗号化:${BACKUP_ENCRYPT_KEY ? '有効' : '無効'}${BACKUP_MIRROR_DIR ? ' / 外部ミラー有効' : ''})`);
   if (ALLOWED_IPS.size > 0) console.log(`IP許可リスト         : ${[...ALLOWED_IPS].join(', ')}`);
   if (usingEphemeralSecretWarning) console.warn('[Security Warning] SESSION_SECRET が未設定または32文字未満です。本番運用時は32文字以上のランダム値を .env に設定してください。');
   if (hasWeakDefaultCredentials()) console.warn('[Security Warning] 初期パスワードのまま運用されています。管理画面または.envから必ず変更してください。');
