@@ -1923,6 +1923,19 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
   }
 
   saveAppSettings({ ...currentSettings, ...updates });
+
+  // マスタ一覧や既定値が変更された場合、全ユーザーの個別設定にも同期して反映する
+  const masterSyncKeys = ['payers', 'defaultPayer', 'storages', 'categories', 'incomeCategories', 'paymentMethods', 'defaultPayment', 'defaultTaxType', 'autoUpdateBarcodeOnSave'];
+  const masterPartial = {};
+  for (const mk of masterSyncKeys) {
+    if (mk in updates) masterPartial[mk] = updates[mk];
+  }
+  if (Object.keys(masterPartial).length > 0) {
+    const allU = getUsersList();
+    for (const u of allU) {
+      saveUserSettings(u.id, masterPartial);
+    }
+  }
   const changedKeys = Object.keys(updates).map((k) => (k.toLowerCase().includes('password') ? `${k}(変更)` : k));
   writeAuditLog(req, 'SETTINGS_UPDATE', `設定変更: ${changedKeys.join(', ')}`);
 

@@ -959,11 +959,11 @@
           <div class="grid-2" style="margin-bottom:10px;"><div><label>初期税区分</label><select id="adm-def-tax"><option value="内税">内税</option><option value="外税">外税</option></select></div><div><label>初期購入者（立替者）</label><select id="adm-def-payer"></select></div></div>
           <div style="margin-bottom:10px;"><label>初期支払方法</label><select id="adm-def-payment"></select></div>
           <p style="font-size:0.78rem; color:var(--muted); margin:0 0 10px;">※ 各項目（<code>⋮⋮</code>）をドラッグ＆ドロップすると表示順を入れ替えられます（保存ボタンで確定）。</p>
-          <div style="margin-bottom:10px;"><label>購入者・受取人一覧</label><div id="adm-payer-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-payer" placeholder="例: 自分、家族A、共通財布" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('payers', 'adm-new-payer')">追加</button></div></div>
-          <div style="margin-bottom:10px;"><label>保管場所一覧</label><div id="adm-stor-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-stor" placeholder="例: 野菜室、チルド" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('storages', 'adm-new-stor')">追加</button></div></div>
-          <div style="margin-bottom:10px;"><label>支出カテゴリ一覧</label><div id="adm-cat-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-cat" placeholder="新しい支出カテゴリ名" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('categories', 'adm-new-cat')">追加</button></div></div>
-          <div style="margin-bottom:10px;"><label>収入カテゴリ一覧</label><div id="adm-inccat-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-inccat" placeholder="新しい収入カテゴリ名" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('incomeCategories', 'adm-new-inccat')">追加</button></div></div>
-          <div style="margin-bottom:12px;"><label>支払方法一覧</label><div id="adm-pay-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-pay" placeholder="新しい支払方法（例: 楽天カード）" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('paymentMethods', 'adm-new-pay')">追加</button></div></div>
+          <div style="margin-bottom:10px;"><label>購入者・受取人一覧</label><div id="adm-payer-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-payer" placeholder="例: 自分、家族A、共通財布" onkeydown="if(event.key==='Enter'){event.preventDefault();addMasterTag('payers', 'adm-new-payer');}" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('payers', 'adm-new-payer')">追加</button></div></div>
+          <div style="margin-bottom:10px;"><label>保管場所一覧</label><div id="adm-stor-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-stor" placeholder="例: 野菜室、チルド" onkeydown="if(event.key==='Enter'){event.preventDefault();addMasterTag('storages', 'adm-new-stor');}" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('storages', 'adm-new-stor')">追加</button></div></div>
+          <div style="margin-bottom:10px;"><label>支出カテゴリ一覧</label><div id="adm-cat-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-cat" placeholder="新しい支出カテゴリ名" onkeydown="if(event.key==='Enter'){event.preventDefault();addMasterTag('categories', 'adm-new-cat');}" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('categories', 'adm-new-cat')">追加</button></div></div>
+          <div style="margin-bottom:10px;"><label>収入カテゴリ一覧</label><div id="adm-inccat-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-inccat" placeholder="新しい収入カテゴリ名" onkeydown="if(event.key==='Enter'){event.preventDefault();addMasterTag('incomeCategories', 'adm-new-inccat');}" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('incomeCategories', 'adm-new-inccat')">追加</button></div></div>
+          <div style="margin-bottom:12px;"><label>支払方法一覧</label><div id="adm-pay-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-pay" placeholder="新しい支払方法（例: 楽天カード）" onkeydown="if(event.key==='Enter'){event.preventDefault();addMasterTag('paymentMethods', 'adm-new-pay');}" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('paymentMethods', 'adm-new-pay')">追加</button></div></div>
           <button type="button" class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">基本・マスタ設定を保存</button>
         </div>
         <div id="apane-recurring" class="admin-pane">
@@ -3458,14 +3458,35 @@
     }
 
     function clampDayInput(el, fillDefault = false) { const raw = el.value.replace(/[^\d]/g, ''); if (raw === '') { el.value = fillDefault ? '1' : ''; return; } let num = Math.floor(Number(raw)); if (num > 31) num = 31; if (num < 1 && fillDefault) num = 1; el.value = num >= 1 ? String(num) : ''; }
-    function addMasterTag(key, inputId) { const val = document.getElementById(inputId).value.trim(); if (!val || !adminDraft) return; if (!adminDraft[key]) adminDraft[key] = []; if (!adminDraft[key].includes(val)) adminDraft[key].push(val); document.getElementById(inputId).value = ''; renderAdminForm(); }
-    function removeMasterTag(key, idx) { if (!adminDraft || adminDraft[key].length <= 1) return showToast('最低1項目は必要です'); adminDraft[key].splice(idx, 1); renderAdminForm(); }
+    function addMasterTag(key, inputId) {
+      const inp = document.getElementById(inputId);
+      const val = (inp ? inp.value : '').trim();
+      if (!val) return showToast('追加する項目名を入力してください');
+      if (!adminDraft) return showToast('管理設定が読み込まれていません。管理画面を開き直してください');
+      if (!Array.isArray(adminDraft[key])) adminDraft[key] = [];
+      if (!adminDraft[key].includes(val)) {
+        adminDraft[key].push(val);
+        showToast(`「${val}」を追加しました（「基本・マスタ設定を保存」で確定）`);
+      } else {
+        showToast(`「${val}」はすでに登録されています`);
+      }
+      if (inp) inp.value = '';
+      renderAdminForm();
+    }
+    function removeMasterTag(key, idx) {
+      if (!adminDraft || !Array.isArray(adminDraft[key])) return showToast('管理設定が読み込まれていません');
+      if (adminDraft[key].length <= 1) return showToast('最低1項目は必要です');
+      const removed = adminDraft[key].splice(idx, 1);
+      renderAdminForm();
+      showToast(`「${removed[0]}」を削除しました（「基本・マスタ設定を保存」で確定）`);
+    }
 
     async function saveAdminSettings() {
       if (!adminDraft) return;
       for (const u of adminDraft.users || []) { if (!u.name || !u.name.trim()) return showToast('アカウント名が空のユーザーがあります'); if (u.password && u.password.trim().length < minPasswordLength) return showToast(`ユーザー「${u.name}」の新しいパスワードは${minPasswordLength}文字以上にしてください`); }
       const res = await apiFetch('/api/admin/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ users: adminDraft.users, payers: adminDraft.payers, defaultPayer: document.getElementById('adm-def-payer').value, storages: adminDraft.storages, categories: adminDraft.categories, incomeCategories: adminDraft.incomeCategories, paymentMethods: adminDraft.paymentMethods, defaultPayment: document.getElementById('adm-def-payment').value, defaultTaxType: document.getElementById('adm-def-tax').value, autoUpdateBarcodeOnSave: document.getElementById('adm-auto-barcode').checked, ocrEngine: document.getElementById('adm-ocr-engine').value, ocrModelId: document.getElementById('adm-ocr-model-select')?.value || adminDraft.ocrModelId || '', ocrMaxSide: Number(document.getElementById('adm-ocr-maxside').value) || 1260, ocrAutoRun: document.getElementById('adm-ocr-autorun').checked }) });
       const json = await res.json(); if (!res.ok) return showToast(json.error || '設定の保存に失敗しました');
+      userSettingsDraft = null;
       await loadSettings(); await loadAdminDetails(); renderAll(); showToast('設定を保存しました');
     }
 
