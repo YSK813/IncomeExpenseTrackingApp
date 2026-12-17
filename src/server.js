@@ -1433,6 +1433,93 @@ app.post('/api/auth/login', authLimiter, (req, res) => {
   res.status(401).json({ error: `アカウント名またはパスワードが正しくありません（残り ${fail.remainingAttempts} 回）` });
 });
 
+app.post('/api/auth/register', authLimiter, (req, res) => {
+  const { username, accountName, password, passwordConfirm } = req.body || {};
+  const inputName = cleanStr(username ?? accountName, 50);
+  const inputPw = String(password || '').trim();
+  const inputPwConfirm = passwordConfirm !== undefined ? String(passwordConfirm || '').trim() : inputPw;
+
+  if (!inputName) return res.status(400).json({ error: 'アカウント名を入力してください' });
+  if (inputName.toLowerCase() === 'admin') return res.status(400).json({ error: '「admin」は予約されているためアカウント名に使用できません' });
+  if (!inputPw || inputPw.length < MIN_PASSWORD_LENGTH) {
+    return res.status(400).json({ error: `パスワードは${MIN_PASSWORD_LENGTH}文字以上で入力してください` });
+  }
+  if (inputPwConfirm !== undefined && inputPw !== inputPwConfirm) {
+    return res.status(400).json({ error: '確認用パスワードが一致しません' });
+  }
+  if (isWeakCommonPassword(inputPw)) {
+    return res.status(400).json({ error: '推測されやすい一般的なパスワードは使用できません。別のパスワードを設定してください。' });
+  }
+  if (inputPw.toLowerCase() === inputName.toLowerCase()) {
+    return res.status(400).json({ error: 'アカウント名と同じパスワードは設定できません' });
+  }
+
+  const existingUsers = getUsersList();
+  if (existingUsers.length >= 50) {
+    return res.status(400).json({ error: '登録可能なアカウント数の上限（50件）に達しています' });
+  }
+  if (existingUsers.some((u) => u.name.toLowerCase() === inputName.toLowerCase())) {
+    return res.status(409).json({ error: 'そのアカウント名はすでに登録されています' });
+  }
+
+  const newId = `u_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+  const pwHash = hashPassword(inputPw);
+  const today = getTodayJST();
+  const newUserRecord = {
+    id: newId,
+    name: inputName,
+    role: 'member',
+    suspended: false,
+    pwChangedAt: today,
+    password: pwHash,
+    passwordHash: pwHash,
+    tokenVersion: 1
+  };
+
+  const nextUsers = [
+    ...existingUsers.map((u) => ({
+      id: u.id,
+      name: u.name,
+      role: u.role || 'member',
+      suspended: Boolean(u.suspended),
+      pwChangedAt: u.pwChangedAt || '',
+      password: u.passwordHash
+    })),
+    {
+      id: newUserRecord.id,
+      name: newUserRecord.name,
+      role: newUserRecord.role,
+      suspended: false,
+      pwChangedAt: today,
+      password: pwHash
+    }
+  ];
+
+  const curS = getAppSettings();
+  saveAppSettings({ ...curS, users: nextUsers });
+  upsertUserProfiles([newUserRecord]);
+  recordPasswordHistory(`user:${newId}`, pwHash);
+  writeAuditLog(req, 'USER_REGISTER', `新規アカウント「${inputName}」(${newId}) を作成`);
+
+  const sid = createSessionRecord(req, newId);
+  const authToken = getAppAuthToken(newUserRecord, sid);
+  const csrfToken = deriveCsrfToken(authToken);
+  res.setHeader('Set-Cookie', [
+    buildCookie(req, 'rm_auth', authToken, SESSION_MAX_AGE_SEC, true),
+    buildCookie(req, 'rm_sid', sid, SESSION_MAX_AGE_SEC, true),
+    buildCookie(req, 'rm_user', encodeURIComponent(newId), SESSION_MAX_AGE_SEC, true),
+    buildCookie(req, 'rm_csrf', csrfToken, SESSION_MAX_AGE_SEC, false)
+  ]);
+
+  return res.status(201).json({
+    ok: true,
+    userId: newId,
+    userName: inputName,
+    role: 'member',
+    csrfToken
+  });
+});
+
 app.post('/api/auth/logout', (req, res) => {
   const userId = resolveUserId(req);
   const cookies = parseCookies(req);

@@ -130,7 +130,7 @@
       left: 0;
       right: 0;
       display: grid;
-      grid-template-columns: repeat(8, 1fr);
+      grid-template-columns: repeat(7, 1fr);
       background: #fff;
       border-top: 1px solid var(--border);
       z-index: 25;
@@ -434,7 +434,7 @@
       <button type="button" data-tab="expiry" onclick="switchTab('expiry')"><span class="nav-ico">⏳</span><span>期限・在庫</span></button>
       <button type="button" data-tab="shopping" onclick="switchTab('shopping')"><span class="nav-ico">🛒</span><span>買物リスト</span></button>
       <button type="button" data-tab="stats" onclick="switchTab('stats')"><span class="nav-ico">📊</span><span>統計・引落</span></button>
-      <button type="button" data-tab="usersettings" onclick="switchTab('usersettings')"><span class="nav-ico">⚙️</span><span>ユーザー設定</span></button>
+
       <div class="sidebar-quick">
         <button type="button" id="sidebar-logout-btn" onclick="logoutApp()" style="display:none; font-size:0.82rem; color:var(--danger);">ログアウト</button>
       </div>
@@ -443,11 +443,11 @@
     <main>
       <div id="weak-pw-banner" class="warn-banner" style="display:none;">
         <span>⚠️ 初期パスワードのまま運用されています。セキュリティのため個人パスワードまたは管理パスワードを変更してください。</span>
-        <button type="button" class="btn btn-danger btn-sm" onclick="switchTab('usersettings')">パスワードを変更する ▶</button>
+        <button type="button" class="btn btn-danger btn-sm" onclick="openAdminModal(); setTimeout(() => switchAdminTab('userset'), 80)">パスワードを変更する ▶</button>
       </div>
       <div id="pw-age-banner" class="warn-banner" style="display:none; background:#fffbeb; border-color:#f59e0b; color:#92400e;">
         <span id="pw-age-msg">🔑 パスワード変更から一定期間が経過しています。定期的な変更をおすすめします。</span>
-        <button type="button" class="btn btn-warn btn-sm" onclick="switchTab('usersettings')">変更画面へ ▶</button>
+        <button type="button" class="btn btn-warn btn-sm" onclick="openAdminModal(); setTimeout(() => switchAdminTab('userset'), 80)">変更画面へ ▶</button>
       </div>
 
       <section id="tab-home" class="tab-panel active">
@@ -461,7 +461,7 @@
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
             <button type="button" class="btn btn-outline btn-sm" onclick="openUserSwitchModal()">🔄 アカウント切替</button>
-            <button type="button" class="btn btn-primary btn-sm" onclick="switchTab('usersettings')">⚙️ アイコン・設定</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="openAdminModal(); setTimeout(() => switchAdminTab('userset'), 80)">⚙️ アイコン・設定</button>
           </div>
         </div>
         <div id="home-sale-banner" class="sale-banner" style="display:none;"></div>
@@ -813,21 +813,78 @@
         <div class="grid-2"><div class="card" id="stats-waste-ranking"></div><div class="card" id="stats-wasted-list"></div></div>
       </section>
 
-      <section id="tab-usersettings" class="tab-panel">
-        <div class="card">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
-            <div><h2 style="margin:0;">⚙️ ユーザー個別設定（<span id="uset-current-user-name">ログイン中ユーザー</span>）</h2><p style="font-size:0.78rem; color:var(--muted); margin:2px 0 0;">ログイン中アカウント専用のアイコン・パスワード・セッション・ログイン履歴・定型支出ボタン・固定費/定期収入・特売日・定例セット・カード引落・予算を設定できます。</p></div>
-            <button type="button" class="btn btn-primary" onclick="saveCurrentUserSettings()">このユーザーの設定を保存</button>
+    </main>
+  </div>
+
+  <!-- レシート詳細閲覧モーダル -->
+  <div id="receipt-detail-modal" class="modal-backdrop" onclick="if(event.target===this) closeReceiptDetailModal()">
+    <div class="modal" style="max-width:640px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <h2 style="margin:0;">🧾 レシート詳細</h2>
+        <button type="button" class="btn btn-outline btn-sm" onclick="closeReceiptDetailModal()">閉じる</button>
+      </div>
+      <div id="receipt-detail-body"></div>
+    </div>
+  </div>
+
+  <div id="barcode-modal" class="modal-backdrop" onclick="if(event.target===this) closeBarcodeScanner()"><div class="modal" style="max-width:440px;"><div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;"><h2 style="margin:0;">JANバーコード読み取り</h2><button type="button" class="btn btn-outline btn-sm" onclick="closeBarcodeScanner()">閉じる</button></div><div id="barcode-cam-wrap" style="position:relative; background:#000; border-radius:8px; overflow:hidden; margin-bottom:10px; display:none;"><video id="barcode-video" autoplay playsinline style="width:100%; max-height:240px; object-fit:cover; display:block;"></video><div style="position:absolute; inset:35% 12%; border:2px solid #4ade80; border-radius:6px; pointer-events:none;"></div></div><p id="barcode-cam-msg" style="font-size:0.8rem; color:var(--muted); margin:0 0 8px;"></p><div style="display:flex; gap:6px; margin-bottom:10px;"><input type="text" id="barcode-manual-input" inputmode="numeric" placeholder="JANコード（13桁/8桁）を入力" onkeydown="if(event.key==='Enter') lookupAndApplyBarcode(this.value)" /><button type="button" class="btn btn-primary" style="white-space:nowrap;" onclick="lookupAndApplyBarcode(document.getElementById('barcode-manual-input').value)">確定</button></div></div></div>
+  <div id="crop-modal" class="modal-backdrop"><div class="modal" style="max-width:620px;"><div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;"><h2 style="margin:0;">レシート画像の補正・トリミング</h2><button type="button" class="btn btn-outline btn-sm" onclick="closeCropModal()">キャンセル</button></div><div style="text-align:center; background:#111827; padding:8px; border-radius:8px; margin-bottom:10px;"><canvas id="crop-canvas" style="max-width:100%; max-height:340px; border-radius:4px;"></canvas></div><div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px;"><button type="button" class="btn btn-outline btn-sm" onclick="rotateCropImage()">↻ 90°回転</button><label style="display:inline-flex; align-items:center; gap:5px; margin:0; cursor:pointer; color:var(--text);"><input type="checkbox" id="crop-enhance" onchange="renderCropPreview()" style="width:auto;" />白黒＆コントラスト強調</label></div><div class="grid-4" style="margin-bottom:12px;"><div><label>上カット (%)</label><input type="range" id="crop-top" min="0" max="45" value="0" oninput="renderCropPreview()" /></div><div><label>下カット (%)</label><input type="range" id="crop-bottom" min="0" max="45" value="0" oninput="renderCropPreview()" /></div><div><label>左カット (%)</label><input type="range" id="crop-left" min="0" max="40" value="0" oninput="renderCropPreview()" /></div><div><label>右カット (%)</label><input type="range" id="crop-right" min="0" max="40" value="0" oninput="renderCropPreview()" /></div></div><div style="display:flex; gap:8px;"><button type="button" class="btn btn-outline" style="flex:1;" onclick="uploadCroppedImage(false)">元のままアップロード</button><button type="button" class="btn btn-primary" style="flex:1;" onclick="uploadCroppedImage(true)">補正してアップロード</button></div></div></div>
+
+  <div id="admin-modal" class="modal-backdrop" onclick="if(event.target===this) closeAdminModal()">
+    <div class="modal">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;"><h2 style="margin:0;">メニュー・管理画面</h2><button type="button" class="btn btn-outline btn-sm" onclick="closeAdminModal()">閉じる</button></div>
+      <div class="sub-panel" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between;"><span style="font-size:0.82rem; font-weight:700;">クイック操作（認証不要）</span><div style="display:flex; gap:8px;"><button type="button" class="btn btn-danger btn-sm" onclick="logoutApp()">ログアウト</button></div></div>
+      <div id="admin-lock-box" style="text-align:center; padding:18px 10px;">
+        <p style="font-size:0.88rem; color:var(--muted); margin-top:0;">詳細設定・ユーザー管理・JANマスタ・監査ログを開くには管理者アカウント名と管理パスワードを入力してください。</p>
+        <div style="display:grid; gap:8px; max-width:340px; margin:0 auto;">
+          <input type="text" id="admin-user-input" placeholder="管理者ユーザー名（例: admin）" autocomplete="username" onkeydown="if(event.key==='Enter') submitAdminPassword()" />
+          <input type="password" id="admin-pw-input" placeholder="管理パスワード" autocomplete="current-password" onkeydown="if(event.key==='Enter') submitAdminPassword()" />
+          <input type="text" id="admin-totp-input" inputmode="numeric" placeholder="2段階認証コード（6桁・有効時のみ）" onkeydown="if(event.key==='Enter') submitAdminPassword()" />
+          <button type="button" class="btn btn-primary" style="width:100%;" onclick="submitAdminPassword()">解除</button>
+        </div>
+        <p id="admin-lock-msg" style="color:var(--danger); font-size:0.82rem; font-weight:700; margin:8px 0 0;"></p>
+      </div>
+      <div id="admin-panel-body" style="display:none;">
+        <div class="admin-tabs">
+          <button type="button" class="active" data-atab="general" onclick="switchAdminTab('general')">基本・ユーザー・マスタ</button>
+          <button type="button" data-atab="userset" onclick="switchAdminTab('userset')">個人設定・固定費・予算</button>
+          <button type="button" data-atab="recurring" onclick="switchAdminTab('recurring')">JANマスタ</button>
+          <button type="button" data-atab="merge" onclick="switchAdminTab('merge')">表記ゆれ統合</button>
+          <button type="button" data-atab="ocr" onclick="switchAdminTab('ocr')">OCR設定・モデル</button>
+          <button type="button" data-atab="system" onclick="switchAdminTab('system')">システム・復元</button>
+          <button type="button" data-atab="audit" onclick="switchAdminTab('audit')">監査ログ</button>
+          <button type="button" data-atab="data" onclick="switchAdminTab('data')">認証・2FA・出力・復元</button>
+        </div>
+        <div id="apane-general" class="admin-pane active">
+          <div class="sub-panel" style="margin-bottom:12px;"><div class="sub-panel-title"><span>ユーザーアカウント管理（ロール・凍結・PWリセット）</span></div><div id="adm-users-list" style="margin-bottom:8px;"></div><div class="grid-3" style="gap:6px;"><input type="text" id="adm-new-user-name" placeholder="新しいアカウント名（例: 家族A）" /><input type="password" id="adm-new-user-pw" placeholder="ログインPW（必須・8文字以上）" /><button type="button" class="btn btn-primary btn-sm" onclick="addAppUser()">ユーザー追加</button></div></div>
+          <div class="sub-panel" style="margin-bottom:10px;"><label style="display:inline-flex; align-items:center; gap:6px; margin:0; cursor:pointer; color:var(--text);"><input type="checkbox" id="adm-auto-barcode" checked style="width:auto;" />レシート保存時にJANバーコードマスタの商品名・単価を自動最新化する</label></div>
+          <div class="grid-2" style="margin-bottom:10px;"><div><label>初期税区分</label><select id="adm-def-tax"><option value="内税">内税</option><option value="外税">外税</option></select></div><div><label>初期購入者（立替者）</label><select id="adm-def-payer"></select></div></div>
+          <div style="margin-bottom:10px;"><label>初期支払方法</label><select id="adm-def-payment"></select></div>
+          <p style="font-size:0.78rem; color:var(--muted); margin:0 0 10px;">※ 各項目（<code>⋮⋮</code>）をドラッグ＆ドロップすると表示順を入れ替えられます（保存ボタンで確定）。</p>
+          <div style="margin-bottom:10px;"><label>購入者・受取人一覧</label><div id="adm-payer-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-payer" placeholder="例: 自分、家族A、共通財布" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('payers', 'adm-new-payer')">追加</button></div></div>
+          <div style="margin-bottom:10px;"><label>保管場所一覧</label><div id="adm-stor-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-stor" placeholder="例: 野菜室、チルド" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('storages', 'adm-new-stor')">追加</button></div></div>
+          <div style="margin-bottom:10px;"><label>支出カテゴリ一覧</label><div id="adm-cat-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-cat" placeholder="新しい支出カテゴリ名" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('categories', 'adm-new-cat')">追加</button></div></div>
+          <div style="margin-bottom:10px;"><label>収入カテゴリ一覧</label><div id="adm-inccat-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-inccat" placeholder="新しい収入カテゴリ名" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('incomeCategories', 'adm-new-inccat')">追加</button></div></div>
+          <div style="margin-bottom:12px;"><label>支払方法一覧</label><div id="adm-pay-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-pay" placeholder="新しい支払方法（例: 楽天カード）" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('paymentMethods', 'adm-new-pay')">追加</button></div></div>
+          <button type="button" class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">基本・マスタ設定を保存</button>
+        </div>
+        <div id="apane-userset" class="admin-pane">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <div>
+              <strong>個人設定・定型・固定費・予算（<span id="uset-current-user-name">ログイン中ユーザー</span>）</strong>
+              <div style="font-size:0.76rem; color:var(--muted);">アイコン・PW・セッション・ログイン履歴・定型支出・固定費/定期収入・特売日・定例セット・カード引落・予算を設定できます。</div>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" onclick="saveCurrentUserSettings()">このユーザーの設定を保存</button>
           </div>
-          <div class="admin-tabs">
+          <div class="admin-tabs" style="margin-bottom:10px;">
             <button type="button" class="active" data-utab="profile" onclick="switchUserSettingsSubTab('profile')">👤 アイコン・PW・セッション・履歴</button>
-            <button type="button" data-utab="shortcuts" onclick="switchUserSettingsSubTab('shortcuts')">⚡ 定型支出・固定費・定期収入・特売・セット</button>
+            <button type="button" data-utab="shortcuts" onclick="switchUserSettingsSubTab('shortcuts')">⚡ 定型・固定費・定期収入・特売・セット</button>
             <button type="button" data-utab="cards" onclick="switchUserSettingsSubTab('cards')">💳 カード引落・予算</button>
           </div>
           <div id="upane-profile" class="user-set-pane">
             <div class="sub-panel">
               <div class="sub-panel-title"><span>🎨 アカウントアイコン選択</span></div>
-              <div style="display:flex; align-items:center; gap:12px; margin-bottom:10px;"><div class="account-avatar-lg" id="uset-avatar-preview" style="width:48px; height:48px; font-size:1.7rem;">👤</div><div style="font-size:0.82rem; color:var(--muted);">アイコンを選んで右上の「このユーザーの設定を保存」を押すと反映されます。</div></div>
+              <div style="display:flex; align-items:center; gap:12px; margin-bottom:10px;"><div class="account-avatar-lg" id="uset-avatar-preview" style="width:48px; height:48px; font-size:1.7rem;">👤</div><div style="font-size:0.82rem; color:var(--muted);">アイコンを選んで「このユーザーの設定を保存」を押すと反映されます。</div></div>
               <div id="uset-avatar-grid" class="avatar-picker-grid"></div>
             </div>
             <div class="sub-panel">
@@ -906,61 +963,6 @@
             <div class="sub-panel" style="margin-bottom:10px;"><div class="sub-panel-title"><span>💳 クレジットカード・後払い 引き落とし設定</span></div><div id="uset-card-schedules"></div></div>
             <div class="sub-panel" style="margin-bottom:0;"><div class="sub-panel-title"><span>📊 カテゴリ別の月間個別予算</span></div><div id="uset-cat-budgets" class="grid-2"></div></div>
           </div>
-        </div>
-      </section>
-    </main>
-  </div>
-
-  <!-- レシート詳細閲覧モーダル -->
-  <div id="receipt-detail-modal" class="modal-backdrop" onclick="if(event.target===this) closeReceiptDetailModal()">
-    <div class="modal" style="max-width:640px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-        <h2 style="margin:0;">🧾 レシート詳細</h2>
-        <button type="button" class="btn btn-outline btn-sm" onclick="closeReceiptDetailModal()">閉じる</button>
-      </div>
-      <div id="receipt-detail-body"></div>
-    </div>
-  </div>
-
-  <div id="barcode-modal" class="modal-backdrop" onclick="if(event.target===this) closeBarcodeScanner()"><div class="modal" style="max-width:440px;"><div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;"><h2 style="margin:0;">JANバーコード読み取り</h2><button type="button" class="btn btn-outline btn-sm" onclick="closeBarcodeScanner()">閉じる</button></div><div id="barcode-cam-wrap" style="position:relative; background:#000; border-radius:8px; overflow:hidden; margin-bottom:10px; display:none;"><video id="barcode-video" autoplay playsinline style="width:100%; max-height:240px; object-fit:cover; display:block;"></video><div style="position:absolute; inset:35% 12%; border:2px solid #4ade80; border-radius:6px; pointer-events:none;"></div></div><p id="barcode-cam-msg" style="font-size:0.8rem; color:var(--muted); margin:0 0 8px;"></p><div style="display:flex; gap:6px; margin-bottom:10px;"><input type="text" id="barcode-manual-input" inputmode="numeric" placeholder="JANコード（13桁/8桁）を入力" onkeydown="if(event.key==='Enter') lookupAndApplyBarcode(this.value)" /><button type="button" class="btn btn-primary" style="white-space:nowrap;" onclick="lookupAndApplyBarcode(document.getElementById('barcode-manual-input').value)">確定</button></div></div></div>
-  <div id="crop-modal" class="modal-backdrop"><div class="modal" style="max-width:620px;"><div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;"><h2 style="margin:0;">レシート画像の補正・トリミング</h2><button type="button" class="btn btn-outline btn-sm" onclick="closeCropModal()">キャンセル</button></div><div style="text-align:center; background:#111827; padding:8px; border-radius:8px; margin-bottom:10px;"><canvas id="crop-canvas" style="max-width:100%; max-height:340px; border-radius:4px;"></canvas></div><div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px;"><button type="button" class="btn btn-outline btn-sm" onclick="rotateCropImage()">↻ 90°回転</button><label style="display:inline-flex; align-items:center; gap:5px; margin:0; cursor:pointer; color:var(--text);"><input type="checkbox" id="crop-enhance" onchange="renderCropPreview()" style="width:auto;" />白黒＆コントラスト強調</label></div><div class="grid-4" style="margin-bottom:12px;"><div><label>上カット (%)</label><input type="range" id="crop-top" min="0" max="45" value="0" oninput="renderCropPreview()" /></div><div><label>下カット (%)</label><input type="range" id="crop-bottom" min="0" max="45" value="0" oninput="renderCropPreview()" /></div><div><label>左カット (%)</label><input type="range" id="crop-left" min="0" max="40" value="0" oninput="renderCropPreview()" /></div><div><label>右カット (%)</label><input type="range" id="crop-right" min="0" max="40" value="0" oninput="renderCropPreview()" /></div></div><div style="display:flex; gap:8px;"><button type="button" class="btn btn-outline" style="flex:1;" onclick="uploadCroppedImage(false)">元のままアップロード</button><button type="button" class="btn btn-primary" style="flex:1;" onclick="uploadCroppedImage(true)">補正してアップロード</button></div></div></div>
-
-  <div id="admin-modal" class="modal-backdrop" onclick="if(event.target===this) closeAdminModal()">
-    <div class="modal">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;"><h2 style="margin:0;">メニュー・管理画面</h2><button type="button" class="btn btn-outline btn-sm" onclick="closeAdminModal()">閉じる</button></div>
-      <div class="sub-panel" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between;"><span style="font-size:0.82rem; font-weight:700;">クイック操作（認証不要）</span><div style="display:flex; gap:8px;"><button type="button" class="btn btn-danger btn-sm" onclick="logoutApp()">ログアウト</button></div></div>
-      <div id="admin-lock-box" style="text-align:center; padding:18px 10px;">
-        <p style="font-size:0.88rem; color:var(--muted); margin-top:0;">詳細設定・ユーザー管理・JANマスタ・監査ログを開くには管理者アカウント名と管理パスワードを入力してください。</p>
-        <div style="display:grid; gap:8px; max-width:340px; margin:0 auto;">
-          <input type="text" id="admin-user-input" placeholder="管理者ユーザー名（例: admin）" autocomplete="username" onkeydown="if(event.key==='Enter') submitAdminPassword()" />
-          <input type="password" id="admin-pw-input" placeholder="管理パスワード" autocomplete="current-password" onkeydown="if(event.key==='Enter') submitAdminPassword()" />
-          <input type="text" id="admin-totp-input" inputmode="numeric" placeholder="2段階認証コード（6桁・有効時のみ）" onkeydown="if(event.key==='Enter') submitAdminPassword()" />
-          <button type="button" class="btn btn-primary" style="width:100%;" onclick="submitAdminPassword()">解除</button>
-        </div>
-        <p id="admin-lock-msg" style="color:var(--danger); font-size:0.82rem; font-weight:700; margin:8px 0 0;"></p>
-      </div>
-      <div id="admin-panel-body" style="display:none;">
-        <div class="admin-tabs">
-          <button type="button" class="active" data-atab="general" onclick="switchAdminTab('general')">基本・ユーザー・マスタ</button>
-          <button type="button" data-atab="recurring" onclick="switchAdminTab('recurring')">JANマスタ</button>
-          <button type="button" data-atab="merge" onclick="switchAdminTab('merge')">表記ゆれ統合</button>
-          <button type="button" data-atab="ocr" onclick="switchAdminTab('ocr')">OCR設定・モデル</button>
-          <button type="button" data-atab="system" onclick="switchAdminTab('system')">システム・復元</button>
-          <button type="button" data-atab="audit" onclick="switchAdminTab('audit')">監査ログ</button>
-          <button type="button" data-atab="data" onclick="switchAdminTab('data')">認証・2FA・出力・復元</button>
-        </div>
-        <div id="apane-general" class="admin-pane active">
-          <div class="sub-panel" style="margin-bottom:12px;"><div class="sub-panel-title"><span>ユーザーアカウント管理（ロール・凍結・PWリセット）</span></div><div id="adm-users-list" style="margin-bottom:8px;"></div><div class="grid-3" style="gap:6px;"><input type="text" id="adm-new-user-name" placeholder="新しいアカウント名（例: 家族A）" /><input type="password" id="adm-new-user-pw" placeholder="ログインPW（必須・8文字以上）" /><button type="button" class="btn btn-primary btn-sm" onclick="addAppUser()">ユーザー追加</button></div></div>
-          <div class="sub-panel" style="margin-bottom:10px;"><label style="display:inline-flex; align-items:center; gap:6px; margin:0; cursor:pointer; color:var(--text);"><input type="checkbox" id="adm-auto-barcode" checked style="width:auto;" />レシート保存時にJANバーコードマスタの商品名・単価を自動最新化する</label></div>
-          <div class="grid-2" style="margin-bottom:10px;"><div><label>初期税区分</label><select id="adm-def-tax"><option value="内税">内税</option><option value="外税">外税</option></select></div><div><label>初期購入者（立替者）</label><select id="adm-def-payer"></select></div></div>
-          <div style="margin-bottom:10px;"><label>初期支払方法</label><select id="adm-def-payment"></select></div>
-          <p style="font-size:0.78rem; color:var(--muted); margin:0 0 10px;">※ 各項目（<code>⋮⋮</code>）をドラッグ＆ドロップすると表示順を入れ替えられます（保存ボタンで確定）。</p>
-          <div style="margin-bottom:10px;"><label>購入者・受取人一覧</label><div id="adm-payer-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-payer" placeholder="例: 自分、家族A、共通財布" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('payers', 'adm-new-payer')">追加</button></div></div>
-          <div style="margin-bottom:10px;"><label>保管場所一覧</label><div id="adm-stor-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-stor" placeholder="例: 野菜室、チルド" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('storages', 'adm-new-stor')">追加</button></div></div>
-          <div style="margin-bottom:10px;"><label>支出カテゴリ一覧</label><div id="adm-cat-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-cat" placeholder="新しい支出カテゴリ名" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('categories', 'adm-new-cat')">追加</button></div></div>
-          <div style="margin-bottom:10px;"><label>収入カテゴリ一覧</label><div id="adm-inccat-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-inccat" placeholder="新しい収入カテゴリ名" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('incomeCategories', 'adm-new-inccat')">追加</button></div></div>
-          <div style="margin-bottom:12px;"><label>支払方法一覧</label><div id="adm-pay-tags" class="tag-list"></div><div style="display:flex; gap:6px;"><input type="text" id="adm-new-pay" placeholder="新しい支払方法（例: 楽天カード）" /><button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap;" onclick="addMasterTag('paymentMethods', 'adm-new-pay')">追加</button></div></div>
-          <button type="button" class="btn btn-primary" style="width:100%;" onclick="saveAdminSettings()">基本・マスタ設定を保存</button>
         </div>
         <div id="apane-recurring" class="admin-pane">
           <div class="sub-panel"><div class="sub-panel-title"><span>JANコードを新規追加 / 更新</span></div><div class="grid-3" style="margin-bottom:6px;"><input type="text" id="adm-jan-code" inputmode="numeric" placeholder="JANコード（例: 4902705001234）" /><input type="text" id="adm-jan-name" placeholder="商品名（例: 牛乳 1L）" /><input type="number" id="adm-jan-price" min="0" placeholder="単価（円）" /></div><div class="grid-4" style="margin-bottom:8px;"><select id="adm-jan-cat"></select><select id="adm-jan-stor"></select><select id="adm-jan-tax"><option value="inc">税込（8%対象）</option><option value="ex8">税抜 8%</option><option value="ex10">税抜 10%</option></select><input type="number" id="adm-jan-days" min="0" placeholder="賞味目安(日・任意)" /></div><button type="button" class="btn btn-primary btn-sm" style="width:100%;" onclick="addAdminBarcode()">JANマスタに追加・更新</button></div>
@@ -1114,7 +1116,7 @@
 
   <div id="user-switch-modal" class="modal-backdrop" onclick="if(event.target===this) closeUserSwitchModal()"><div class="modal" style="max-width:360px; text-align:left;"><div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;"><h2 style="margin:0;">ユーザー切替</h2><button type="button" class="btn btn-outline btn-sm" onclick="closeUserSwitchModal()">閉じる</button></div><p style="font-size:0.82rem; color:var(--muted); margin-top:0;">別のユーザーに切り替えるには、切替先アカウント名とパスワードを入力してください。</p><div style="margin-bottom:10px;"><label for="switch-user-input">切替先アカウント名</label><input type="text" id="switch-user-input" placeholder="切替先アカウント名を入力" autocomplete="username" onkeydown="if(event.key==='Enter') submitUserSwitch()" /></div><div style="margin-bottom:12px;"><label for="switch-user-pw-input">切替先パスワード</label><div style="display:flex; gap:6px;"><input type="password" id="switch-user-pw-input" placeholder="パスワードを入力" autocomplete="current-password" onkeydown="if(event.key==='Enter') submitUserSwitch()" /><button type="button" class="btn btn-outline btn-sm" onclick="togglePasswordVisibility('switch-user-pw-input', this)">👁</button></div></div><button type="button" class="btn btn-primary" style="width:100%;" onclick="submitUserSwitch()">パスワード確認して切替</button><p id="switch-user-error-msg" style="color:var(--danger); font-size:0.82rem; font-weight:700; margin:8px 0 0; text-align:center;"></p></div></div>
   <div id="image-modal" class="modal-backdrop" onclick="this.classList.remove('open')"><img id="image-modal-img" style="max-width:95vw; max-height:90vh; border-radius:8px; box-shadow:0 8px 30px rgba(0,0,0,0.4);" /></div>
-  <div id="login-modal" class="modal-backdrop"><div class="modal" style="max-width:380px; text-align:left;"><h2 id="login-modal-title" style="margin-top:0; text-align:center;">アカウントログイン</h2><p id="login-modal-desc" style="font-size:0.82rem; color:var(--muted); margin-top:0; text-align:center;">アカウント名とパスワードを入力してください。</p><div style="margin-bottom:10px;"><label id="login-user-label" for="login-user-input">アカウント名</label><input type="text" id="login-user-input" placeholder="アカウント名を入力" autocomplete="username" onkeydown="if(event.key==='Enter') submitAppLogin()" /></div><div style="margin-bottom:10px;"><label id="login-pw-label" for="login-pw-input">パスワード</label><div style="display:flex; gap:6px;"><input type="password" id="login-pw-input" placeholder="パスワード" autocomplete="current-password" onkeydown="if(event.key==='Enter') submitAppLogin()" /><button type="button" class="btn btn-outline btn-sm" onclick="togglePasswordVisibility('login-pw-input', this)">👁</button></div></div><div id="login-totp-wrap" style="display:none; margin-bottom:12px;"><label for="login-totp-input">2段階認証コード（6桁）</label><input type="text" id="login-totp-input" inputmode="numeric" placeholder="認証アプリの6桁コード" onkeydown="if(event.key==='Enter') submitAppLogin()" /></div><button type="button" id="login-submit-btn" class="btn btn-primary" style="width:100%; padding:10px;" onclick="submitAppLogin()">ログイン</button><p id="login-error-msg" style="color:var(--danger); font-size:0.82rem; font-weight:700; margin:8px 0 0; text-align:center;"></p><div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border); text-align:center;"><button type="button" id="toggle-admin-login-btn" class="btn btn-outline btn-sm" style="width:100%;" onclick="toggleAdminLoginMode()">🛡️ 管理者用ログイン</button></div></div></div>
+  <div id="login-modal" class="modal-backdrop"><div class="modal" style="max-width:380px; text-align:left;"><h2 id="login-modal-title" style="margin-top:0; text-align:center;">アカウントログイン</h2><p id="login-modal-desc" style="font-size:0.82rem; color:var(--muted); margin-top:0; text-align:center;">アカウント名とパスワードを入力してください。</p><div style="margin-bottom:10px;"><label id="login-user-label" for="login-user-input">アカウント名</label><input type="text" id="login-user-input" placeholder="アカウント名を入力" autocomplete="username" onkeydown="if(event.key==='Enter') submitAppLogin()" /></div><div style="margin-bottom:10px;"><label id="login-pw-label" for="login-pw-input">パスワード</label><div style="display:flex; gap:6px;"><input type="password" id="login-pw-input" placeholder="パスワード" autocomplete="current-password" onkeydown="if(event.key==='Enter') submitAppLogin()" /><button type="button" class="btn btn-outline btn-sm" onclick="togglePasswordVisibility('login-pw-input', this)">👁</button></div></div><div id="login-pw-confirm-wrap" style="display:none; margin-bottom:10px;"><label for="login-pw-confirm-input">パスワード（確認）</label><div style="display:flex; gap:6px;"><input type="password" id="login-pw-confirm-input" placeholder="もう一度パスワードを入力" autocomplete="new-password" onkeydown="if(event.key==='Enter') submitAppLogin()" /><button type="button" class="btn btn-outline btn-sm" onclick="togglePasswordVisibility('login-pw-confirm-input', this)">👁</button></div></div><div id="login-totp-wrap" style="display:none; margin-bottom:12px;"><label for="login-totp-input">2段階認証コード（6桁）</label><input type="text" id="login-totp-input" inputmode="numeric" placeholder="認証アプリの6桁コード" onkeydown="if(event.key==='Enter') submitAppLogin()" /></div><button type="button" id="login-submit-btn" class="btn btn-primary" style="width:100%; padding:10px;" onclick="submitAppLogin()">ログイン</button><p id="login-error-msg" style="color:var(--danger); font-size:0.82rem; font-weight:700; margin:8px 0 0; text-align:center;"></p><div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border); text-align:center; display:grid; gap:6px;"><button type="button" id="toggle-register-mode-btn" class="btn btn-outline btn-sm" style="width:100%;" onclick="toggleRegisterMode()">✨ 新規アカウント作成</button><button type="button" id="toggle-admin-login-btn" class="btn btn-outline btn-sm" style="width:100%;" onclick="toggleAdminLoginMode()">🛡️ 管理者用ログイン</button></div></div></div>
   <div id="custom-confirm-modal" class="modal-backdrop" style="z-index:80;"><div class="modal" style="max-width:380px;"><h3 id="cconfirm-title" style="margin-top:0;">確認</h3><p id="cconfirm-msg" style="font-size:0.88rem; color:var(--text); white-space:pre-line;"></p><div style="display:flex; gap:8px; justify-content:flex-end; margin-top:14px;"><button type="button" class="btn btn-outline" id="cconfirm-cancel">キャンセル</button><button type="button" class="btn btn-danger" id="cconfirm-ok">実行する</button></div></div></div>
   <div id="custom-prompt-modal" class="modal-backdrop" style="z-index:80;"><div class="modal" style="max-width:380px;"><h3 id="cprompt-title" style="margin-top:0;">金額入力</h3><p id="cprompt-msg" style="font-size:0.85rem; color:var(--muted); margin-top:0;"></p><input type="number" id="cprompt-input" placeholder="金額（円）を入力" onkeydown="if(event.key==='Enter') document.getElementById('cprompt-ok').click()" /><div style="display:flex; gap:8px; justify-content:flex-end; margin-top:14px;"><button type="button" class="btn btn-outline" id="cprompt-cancel">キャンセル</button><button type="button" class="btn btn-primary" id="cprompt-ok">確定</button></div></div></div>
   <div id="toast" class="toast"></div>
@@ -1139,6 +1141,7 @@
     let currentUserName = '';
     let activeTabName = 'home';
     let isAdminLoginMode = false;
+    let isRegisterMode = false;
     let minPasswordLength = 8;
     let lastActivityAt = Date.now();
     let isHandling401 = false;
@@ -1424,20 +1427,79 @@
     function getReceiptNetCost(r) { return getReceiptTotal(r) - Math.max(0, Number(r.rewardPoints) || 0); }
 
     function updateLoginModalUI() {
-      const titleEl = document.getElementById('login-modal-title'), descEl = document.getElementById('login-modal-desc'), userLabelEl = document.getElementById('login-user-label'), userInputEl = document.getElementById('login-user-input'), pwLabelEl = document.getElementById('login-pw-label'), totpWrapEl = document.getElementById('login-totp-wrap'), submitBtnEl = document.getElementById('login-submit-btn'), toggleBtnEl = document.getElementById('toggle-admin-login-btn'), errEl = document.getElementById('login-error-msg');
-      if (!titleEl) return; errEl.textContent = '';
+      const titleEl = document.getElementById('login-modal-title');
+      const descEl = document.getElementById('login-modal-desc');
+      const userLabelEl = document.getElementById('login-user-label');
+      const userInputEl = document.getElementById('login-user-input');
+      const pwLabelEl = document.getElementById('login-pw-label');
+      const pwInputEl = document.getElementById('login-pw-input');
+      const pwConfirmWrapEl = document.getElementById('login-pw-confirm-wrap');
+      const totpWrapEl = document.getElementById('login-totp-wrap');
+      const submitBtnEl = document.getElementById('login-submit-btn');
+      const regBtnEl = document.getElementById('toggle-register-mode-btn');
+      const admBtnEl = document.getElementById('toggle-admin-login-btn');
+      const errEl = document.getElementById('login-error-msg');
+      if (!titleEl) return;
+      errEl.textContent = '';
+
       if (isAdminLoginMode) {
-        titleEl.textContent = '🛡️ 管理者ログイン'; descEl.textContent = '管理者ID（ユーザー名）と管理パスワードを入力して管理者用ページへ進みます。';
-        userLabelEl.textContent = '管理者ID（ユーザー名）'; userInputEl.placeholder = '例: admin'; if (!userInputEl.value.trim()) userInputEl.value = 'admin';
-        pwLabelEl.textContent = '管理パスワード'; if (totpWrapEl) totpWrapEl.style.display = 'block'; submitBtnEl.textContent = '管理者としてログイン'; toggleBtnEl.textContent = '← 一般アカウントログインに戻る';
+        isRegisterMode = false;
+        titleEl.textContent = '🛡️ 管理者ログイン';
+        descEl.textContent = '管理者ID（ユーザー名）と管理パスワードを入力して管理者用ページへ進みます。';
+        userLabelEl.textContent = '管理者ID（ユーザー名）';
+        userInputEl.placeholder = '例: admin';
+        if (!userInputEl.value.trim()) userInputEl.value = 'admin';
+        pwLabelEl.textContent = '管理パスワード';
+        pwInputEl.autocomplete = 'current-password';
+        if (pwConfirmWrapEl) pwConfirmWrapEl.style.display = 'none';
+        if (totpWrapEl) totpWrapEl.style.display = 'block';
+        submitBtnEl.textContent = '管理者としてログイン';
+        if (regBtnEl) { regBtnEl.style.display = 'none'; }
+        if (admBtnEl) { admBtnEl.style.display = 'block'; admBtnEl.textContent = '← 一般アカウントログインに戻る'; }
+      } else if (isRegisterMode) {
+        titleEl.textContent = '✨ 新規アカウント作成';
+        descEl.textContent = `ご希望のアカウント名とパスワード（${minPasswordLength}文字以上）を入力してください。`;
+        userLabelEl.textContent = '新規アカウント名';
+        userInputEl.placeholder = '例: やまだ';
+        if (userInputEl.value.trim() === 'admin') userInputEl.value = '';
+        pwLabelEl.textContent = `パスワード（${minPasswordLength}文字以上）`;
+        pwInputEl.autocomplete = 'new-password';
+        if (pwConfirmWrapEl) pwConfirmWrapEl.style.display = 'block';
+        if (totpWrapEl) totpWrapEl.style.display = 'none';
+        submitBtnEl.textContent = 'アカウントを作成してログイン';
+        if (regBtnEl) { regBtnEl.style.display = 'block'; regBtnEl.textContent = '← 既存アカウントでログインに戻る'; }
+        if (admBtnEl) { admBtnEl.style.display = 'none'; }
       } else {
-        titleEl.textContent = 'アカウントログイン'; descEl.textContent = 'アカウント名とパスワードを入力してください。';
-        userLabelEl.textContent = 'アカウント名'; userInputEl.placeholder = 'アカウント名を入力'; if (userInputEl.value.trim() === 'admin') userInputEl.value = '';
-        pwLabelEl.textContent = 'パスワード'; if (totpWrapEl) totpWrapEl.style.display = 'none'; submitBtnEl.textContent = 'ログイン'; toggleBtnEl.textContent = '🛡️ 管理者用ログイン';
+        titleEl.textContent = 'アカウントログイン';
+        descEl.textContent = 'アカウント名とパスワードを入力してください。';
+        userLabelEl.textContent = 'アカウント名';
+        userInputEl.placeholder = 'アカウント名を入力';
+        if (userInputEl.value.trim() === 'admin') userInputEl.value = '';
+        pwLabelEl.textContent = 'パスワード';
+        pwInputEl.autocomplete = 'current-password';
+        if (pwConfirmWrapEl) pwConfirmWrapEl.style.display = 'none';
+        if (totpWrapEl) totpWrapEl.style.display = 'none';
+        submitBtnEl.textContent = 'ログイン';
+        if (regBtnEl) { regBtnEl.style.display = 'block'; regBtnEl.textContent = '✨ 新規アカウント作成'; }
+        if (admBtnEl) { admBtnEl.style.display = 'block'; admBtnEl.textContent = '🛡️ 管理者用ログイン'; }
       }
     }
 
-    function toggleAdminLoginMode() { isAdminLoginMode = !isAdminLoginMode; updateLoginModalUI(); setTimeout(() => document.getElementById('login-user-input')?.focus(), 50); }
+    function toggleRegisterMode() {
+      isAdminLoginMode = false;
+      isRegisterMode = !isRegisterMode;
+      const confEl = document.getElementById('login-pw-confirm-input');
+      if (confEl) confEl.value = '';
+      updateLoginModalUI();
+      setTimeout(() => document.getElementById('login-user-input')?.focus(), 50);
+    }
+
+    function toggleAdminLoginMode() {
+      isRegisterMode = false;
+      isAdminLoginMode = !isAdminLoginMode;
+      updateLoginModalUI();
+      setTimeout(() => document.getElementById('login-user-input')?.focus(), 50);
+    }
 
     async function initApp() {
       applyThemeMode(); applyUiMode();
@@ -1463,10 +1525,57 @@
     }
 
     async function submitAppLogin() {
-      const username = document.getElementById('login-user-input').value.trim(), password = document.getElementById('login-pw-input').value, totpCode = document.getElementById('login-totp-input')?.value?.trim() || '', errEl = document.getElementById('login-error-msg');
+      const username = document.getElementById('login-user-input').value.trim();
+      const password = document.getElementById('login-pw-input').value;
+      const passwordConfirm = document.getElementById('login-pw-confirm-input')?.value || '';
+      const totpCode = document.getElementById('login-totp-input')?.value?.trim() || '';
+      const errEl = document.getElementById('login-error-msg');
       errEl.textContent = '';
-      if (!username) { errEl.textContent = isAdminLoginMode ? '管理者ID（ユーザー名）を入力してください' : 'アカウント名を入力してください'; document.getElementById('login-user-input').focus(); return; }
-      if (!password) { errEl.textContent = isAdminLoginMode ? '管理パスワードを入力してください' : 'パスワードを入力してください'; document.getElementById('login-pw-input').focus(); return; }
+
+      if (!username) {
+        errEl.textContent = isAdminLoginMode ? '管理者ID（ユーザー名）を入力してください' : 'アカウント名を入力してください';
+        document.getElementById('login-user-input').focus();
+        return;
+      }
+      if (!password) {
+        errEl.textContent = isAdminLoginMode ? '管理パスワードを入力してください' : 'パスワードを入力してください';
+        document.getElementById('login-pw-input').focus();
+        return;
+      }
+
+      if (isRegisterMode) {
+        if (password.trim().length < minPasswordLength) {
+          errEl.textContent = `パスワードは${minPasswordLength}文字以上で入力してください`;
+          document.getElementById('login-pw-input').focus();
+          return;
+        }
+        if (password.trim() !== passwordConfirm.trim()) {
+          errEl.textContent = '確認用パスワードが一致しません';
+          document.getElementById('login-pw-confirm-input')?.focus();
+          return;
+        }
+        const res = await fetch('/api/auth/register', {
+          method: 'POST',
+          headers: buildSecurityHeaders({ 'Content-Type': 'application/json' }, 'POST'),
+          body: JSON.stringify({ username, password: password.trim(), passwordConfirm: passwordConfirm.trim() })
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          errEl.textContent = json.error || 'アカウント作成に失敗しました';
+          return;
+        }
+        if (json.userId) { activeUserId = json.userId; localStorage.setItem(ACTIVE_USER_KEY, activeUserId); }
+        if (json.userName) currentUserName = json.userName;
+        document.getElementById('login-pw-input').value = '';
+        if (document.getElementById('login-pw-confirm-input')) document.getElementById('login-pw-confirm-input').value = '';
+        isRegisterMode = false;
+        isAdminLoginMode = false;
+        document.getElementById('login-modal').classList.remove('open');
+        await initApp();
+        showToast(`アカウント「${currentUserName}」を作成しました！各種設定は「管理」メニューから行えます。`);
+        return;
+      }
+
       const bodyPayload = isAdminLoginMode ? { username, password, totpCode } : { username, password };
       const res = await fetch(isAdminLoginMode ? '/api/admin/login' : '/api/auth/login', { method: 'POST', headers: buildSecurityHeaders({ 'Content-Type': 'application/json' }, 'POST'), body: JSON.stringify(bodyPayload) });
       const json = await res.json().catch(() => ({}));
@@ -1475,7 +1584,10 @@
       if (json.userName) currentUserName = json.userName;
       const loggedInAsAdmin = isAdminLoginMode;
       if (loggedInAsAdmin) { isAdminUnlocked = true; lastActivityAt = Date.now(); }
-      document.getElementById('login-pw-input').value = ''; if (document.getElementById('login-totp-input')) document.getElementById('login-totp-input').value = '';
+      document.getElementById('login-pw-input').value = '';
+      if (document.getElementById('login-pw-confirm-input')) document.getElementById('login-pw-confirm-input').value = '';
+      if (document.getElementById('login-totp-input')) document.getElementById('login-totp-input').value = '';
+      isRegisterMode = false;
       isAdminLoginMode = false; document.getElementById('login-modal').classList.remove('open');
       await initApp();
       if (loggedInAsAdmin) { isAdminUnlocked = true; await openAdminModal(); }
@@ -2752,7 +2864,7 @@
     function renderAll() {
       if (activeTabName === 'home') renderHome(); else if (activeTabName === 'history') renderHistory(); else if (activeTabName === 'calendar') renderCalendar();
       else if (activeTabName === 'expiry') { renderExpiry(); renderStocks(); renderFreezeGuide(); } else if (activeTabName === 'shopping') renderShopping();
-      else if (activeTabName === 'stats') renderStats(); else if (activeTabName === 'usersettings') renderUserSettingsPanel();
+      else if (activeTabName === 'stats') renderStats(); 
     }
 
     async function openAdminModal() {
@@ -2778,7 +2890,7 @@
 
     async function lockAdminPanel() { await fetch('/api/admin/logout', { method: 'POST', headers: buildSecurityHeaders({}, 'POST') }); isAdminUnlocked = false; document.getElementById('admin-lock-box').style.display = 'block'; document.getElementById('admin-panel-body').style.display = 'none'; showToast('管理画面をロックしました'); }
     function switchAdminTab(name) { document.querySelectorAll('#admin-modal .admin-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.atab === name)); document.querySelectorAll('#admin-modal .admin-pane').forEach((p) => p.classList.toggle('active', p.id === `apane-${name}`)); if (name === 'audit') loadAuditLogs(); }
-    function switchUserSettingsSubTab(sub) { document.querySelectorAll('#tab-usersettings .admin-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.utab === sub)); document.querySelectorAll('#tab-usersettings .user-set-pane').forEach((p) => { p.style.display = p.id === `upane-${sub}` ? 'block' : 'none'; }); if (sub === 'profile') { loadMyLoginHistory(); loadMySessions(); } }
+    function switchUserSettingsSubTab(sub) { document.querySelectorAll('#apane-userset .admin-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.utab === sub)); document.querySelectorAll('#apane-userset .user-set-pane').forEach((p) => { p.style.display = p.id === `upane-${sub}` ? 'block' : 'none'; }); if (sub === 'profile') { loadMyLoginHistory(); loadMySessions(); } }
 
     async function loadMySessions() {
       const el = document.getElementById('uset-sessions-list');
@@ -2978,7 +3090,7 @@
       if (!sRes.ok) { isAdminUnlocked = false; document.getElementById('admin-lock-box').style.display = 'block'; document.getElementById('admin-panel-body').style.display = 'none'; return; }
       adminDraft = await sRes.json(); barcodeMasterList = bRes.ok ? await bRes.json() : [];
       document.getElementById('admin-lock-box').style.display = 'none'; document.getElementById('admin-panel-body').style.display = 'block';
-      renderAdminForm(); await loadAuditLogs();
+      renderAdminForm(); renderUserSettingsPanel(); await loadAuditLogs();
     }
 
     function getFreeModelCatalog() {
