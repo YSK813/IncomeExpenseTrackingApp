@@ -1,5 +1,5 @@
-const CACHE_NAME = 'receipt-app-v12';
-const ASSETS = ['/', '/manifest.json', '/icon.svg'];
+const CACHE_NAME = 'receipt-app-v13';
+const ASSETS = ['/', '/style.css', '/app.js', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

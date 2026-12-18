@@ -439,6 +439,7 @@ try {
 
 db.exec(`
   CREATE INDEX IF NOT EXISTS idx_receipts_user ON receipts(user_id);
+  CREATE INDEX IF NOT EXISTS idx_receipts_user_date ON receipts(user_id, date DESC, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_incomes_user ON incomes(user_id);
   CREATE INDEX IF NOT EXISTS idx_shopping_user ON shopping_list(user_id);
   CREATE INDEX IF NOT EXISTS idx_stocks_user ON stock_items(user_id);
@@ -1284,29 +1285,36 @@ function verifyImageMagicBytes(filePath) {
   } catch { return false; }
 }
 
+// レシートに紐付いている画像ファイル名の集合（未使用画像判定の共通処理）
+function getUsedImageNames() {
+  return new Set(db.prepare("SELECT DISTINCT image_path FROM receipts WHERE image_path != ''").all().map((r) => path.basename(r.image_path)));
+}
+
 function cleanupStaleUnlinkedUploads(maxAgeMs = 24 * 3600 * 1000) {
   try {
-    const usedNames = new Set(db.prepare("SELECT DISTINCT image_path FROM receipts WHERE image_path != ''").all().map((r) => path.basename(r.image_path)));
+    const usedNames = getUsedImageNames();
     const cutoff = Date.now() - maxAgeMs;
     const staleRows = db.prepare('SELECT filename FROM upload_owners WHERE created_at < ?').all(cutoff);
+    const delOwner = db.prepare('DELETE FROM upload_owners WHERE filename = ?');
     for (const row of staleRows) {
       if (usedNames.has(row.filename)) continue;
       const full = path.join(UPLOAD_DIR, path.basename(row.filename));
       if (fs.existsSync(full)) { try { fs.unlinkSync(full); } catch {} }
-      db.prepare('DELETE FROM upload_owners WHERE filename = ?').run(row.filename);
+      delOwner.run(row.filename);
     }
 
     if (UPLOAD_RETENTION_DAYS > 0) {
       const retentionMs = UPLOAD_RETENTION_DAYS * 86400 * 1000;
       const now = Date.now();
+      const clearImage = db.prepare("UPDATE receipts SET image_path = '' WHERE image_path = ?");
       for (const f of fs.readdirSync(UPLOAD_DIR)) {
         const full = path.join(UPLOAD_DIR, f);
         try {
           const st = fs.statSync(full);
           if (now - st.mtimeMs > retentionMs) {
             fs.unlinkSync(full);
-            db.prepare('DELETE FROM upload_owners WHERE filename = ?').run(f);
-            db.prepare("UPDATE receipts SET image_path = '' WHERE image_path = ?").run(`/uploads/${f}`);
+            delOwner.run(f);
+            clearImage.run(`/uploads/${f}`);
           }
         } catch {}
       }
@@ -1318,7 +1326,49 @@ app.use('/api/import', express.json({ limit: '15mb' }));
 app.use('/api/admin/restore', express.json({ limit: '50mb' }));
 app.use(express.json({ limit: '2mb' }));
 app.use('/api', apiGeneralLimiter);
-app.use(express.static(path.join(__dirname, 'public')));
+
+// 静的ファイル配信: テキスト系は gzip 圧縮（更新時刻でメモリキャッシュ）、HTML/sw.js は常に再検証
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const GZIP_EXT_RE = /\.(html|js|css|json|svg)$/i;
+const gzipStaticCache = new Map();
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  if (!/\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) return next();
+  let rel = req.path === '/' ? '/index.html' : req.path;
+  if (!GZIP_EXT_RE.test(rel)) return next();
+  let full;
+  try { full = path.join(PUBLIC_DIR, decodeURIComponent(rel)); } catch { return next(); }
+  if (!full.startsWith(PUBLIC_DIR + path.sep)) return next();
+  fs.stat(full, (err, st) => {
+    if (err || !st.isFile()) return next();
+    const etag = `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}-gz"`;
+    const send = (gz) => {
+      res.setHeader('Content-Type', express.static.mime.lookup(full) + (/\.(html|js|css|json|svg)$/i.test(full) ? '; charset=utf-8' : ''));
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('ETag', etag);
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+      if (req.headers['if-none-match'] === etag) return res.status(304).end();
+      res.setHeader('Content-Length', gz.length);
+      res.end(req.method === 'HEAD' ? undefined : gz);
+    };
+    const cached = gzipStaticCache.get(full);
+    if (cached && cached.etag === etag) return send(cached.gz);
+    fs.readFile(full, (rErr, buf) => {
+      if (rErr) return next();
+      zlib.gzip(buf, { level: 6 }, (zErr, gz) => {
+        if (zErr) return next();
+        gzipStaticCache.set(full, { etag, gz });
+        send(gz);
+      });
+    });
+  });
+});
+app.use(express.static(PUBLIC_DIR, {
+  setHeaders: (res, filePath) => {
+    if (/(index\.html|sw\.js)$/i.test(filePath)) res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+  }
+}));
 
 app.get('/uploads/:filename', requireAuth, (req, res) => {
   const safeName = path.basename(String(req.params.filename || ''));
@@ -1726,7 +1776,7 @@ app.post('/api/user/password', requireAuth, authLimiter, (req, res) => {
 });
 
 function getStorageStats() {
-  const usedPaths = new Set(db.prepare("SELECT DISTINCT image_path FROM receipts WHERE image_path != ''").all().map((r) => path.basename(r.image_path)));
+  const usedPaths = getUsedImageNames();
   const uploadFiles = fs.readdirSync(UPLOAD_DIR);
   let totalUploadBytes = 0, unusedCount = 0, unusedBytes = 0;
   for (const f of uploadFiles) {
@@ -1973,11 +2023,12 @@ app.post('/api/admin/merge-items', requireAdmin, (req, res) => {
 });
 
 app.post('/api/admin/cleanup-images', requireAdmin, (req, res) => {
-  const usedPaths = new Set(db.prepare("SELECT DISTINCT image_path FROM receipts WHERE image_path != ''").all().map((r) => path.basename(r.image_path)));
+  const usedPaths = getUsedImageNames();
   const uploadFiles = fs.readdirSync(UPLOAD_DIR);
+  const delOwner = db.prepare('DELETE FROM upload_owners WHERE filename = ?');
   let deleted = 0;
   for (const f of uploadFiles) {
-    if (!usedPaths.has(f)) { fs.unlinkSync(path.join(UPLOAD_DIR, f)); db.prepare('DELETE FROM upload_owners WHERE filename = ?').run(f); deleted++; }
+    if (!usedPaths.has(f)) { fs.unlinkSync(path.join(UPLOAD_DIR, f)); delOwner.run(f); deleted++; }
   }
   writeAuditLog(req, 'IMAGE_CLEANUP', `未使用画像 ${deleted}件を削除`);
   res.json({ ok: true, deleted });
@@ -2285,10 +2336,60 @@ app.delete('/api/barcodes/:code', requireAdmin, (req, res) => {
 });
 
 // --- 固定費・定期収入 API ---
-app.get('/api/recurring', requireAuth, (req, res) => {
-  const userId = resolveUserId(req);
-  res.json(db.prepare('SELECT * FROM recurring_expenses WHERE user_id = ? ORDER BY day_of_month ASC').all(userId).map((r) => ({ ...r, active: Boolean(r.active) })));
-});
+// 固定費（recurring_expenses）と定期収入（recurring_incomes）で共通の一覧・有効切替・当月スキップ・削除ルート
+function registerRecurringCommonRoutes({ base, table, broadcastType, skipAuditAction, skipAuditLabel }) {
+  app.get(base, requireAuth, (req, res) => {
+    const userId = resolveUserId(req);
+    res.json(db.prepare(`SELECT * FROM ${table} WHERE user_id = ? ORDER BY day_of_month ASC`).all(userId).map((r) => ({ ...r, active: Boolean(r.active) })));
+  });
+
+  app.patch(`${base}/:id`, requireAuth, (req, res) => {
+    const userId = resolveUserId(req);
+    if (typeof req.body?.active === 'boolean') {
+      db.prepare(`UPDATE ${table} SET active = ? WHERE id = ? AND user_id = ?`).run(req.body.active ? 1 : 0, req.params.id, userId);
+      broadcastUpdate(broadcastType, userId);
+    }
+    res.json({ ok: true });
+  });
+
+  app.post(`${base}/:id/skip-month`, requireAuth, (req, res) => {
+    const userId = resolveUserId(req);
+    const ym = getTodayJST().slice(0, 7);
+    db.prepare(`UPDATE ${table} SET last_posted_ym = ? WHERE id = ? AND user_id = ?`).run(ym, req.params.id, userId);
+    writeAuditLog(req, skipAuditAction, `[${userId}] ${ym} ${skipAuditLabel}スキップ`);
+    broadcastUpdate(broadcastType, userId);
+    res.json({ ok: true, skippedYm: ym });
+  });
+
+  app.delete(`${base}/:id`, requireAuth, (req, res) => {
+    const userId = resolveUserId(req);
+    db.prepare(`DELETE FROM ${table} WHERE id = ? AND user_id = ?`).run(req.params.id, userId);
+    broadcastUpdate(broadcastType, userId);
+    res.json({ ok: true });
+  });
+}
+
+// 当月分の未計上ルールを走査して計上処理（postRule）を呼ぶ共通ループ
+function processDueRecurringRules(table, postRule, forceNow = false, targetUserId = null) {
+  const today = getTodayJST(), ym = today.slice(0, 7), [yNum, mNum] = ym.split('-').map(Number);
+  const lastDayOfMonth = new Date(Date.UTC(yNum, mNum, 0)).getUTCDate(), currentDay = Number(today.slice(8, 10));
+  const rules = targetUserId ? db.prepare(`SELECT * FROM ${table} WHERE active = 1 AND user_id = ?`).all(targetUserId) : db.prepare(`SELECT * FROM ${table} WHERE active = 1`).all();
+  const markPosted = db.prepare(`UPDATE ${table} SET last_posted_ym = ? WHERE id = ?`);
+  let postedCount = 0;
+  for (const r of rules) {
+    if (r.last_posted_ym === ym) continue;
+    const targetDay = Math.min(lastDayOfMonth, Math.max(1, Number(r.day_of_month) || 1));
+    if (!forceNow && currentDay < targetDay) continue;
+    postRule(r, `${ym}-${String(targetDay).padStart(2, '0')}`);
+    markPosted.run(ym, r.id);
+    postedCount++;
+  }
+  if (postedCount > 0) broadcastUpdate('all', targetUserId);
+  return postedCount;
+}
+
+registerRecurringCommonRoutes({ base: '/api/recurring', table: 'recurring_expenses', broadcastType: 'recurring', skipAuditAction: 'RECURRING_SKIP_MONTH', skipAuditLabel: '固定費' });
+registerRecurringCommonRoutes({ base: '/api/recurring-incomes', table: 'recurring_incomes', broadcastType: 'recurring_incomes', skipAuditAction: 'RECURRING_INC_SKIP_MONTH', skipAuditLabel: '定期収入' });
 
 app.post('/api/recurring', requireAuth, (req, res) => {
   const userId = resolveUserId(req);
@@ -2317,53 +2418,17 @@ app.put('/api/recurring/:id', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-app.patch('/api/recurring/:id', requireAuth, (req, res) => {
-  const userId = resolveUserId(req);
-  if (typeof req.body?.active === 'boolean') {
-    db.prepare('UPDATE recurring_expenses SET active = ? WHERE id = ? AND user_id = ?').run(req.body.active ? 1 : 0, req.params.id, userId);
-    broadcastUpdate('recurring', userId);
-  }
-  res.json({ ok: true });
-});
-
-app.post('/api/recurring/:id/skip-month', requireAuth, (req, res) => {
-  const userId = resolveUserId(req);
-  const ym = getTodayJST().slice(0, 7);
-  db.prepare('UPDATE recurring_expenses SET last_posted_ym = ? WHERE id = ? AND user_id = ?').run(ym, req.params.id, userId);
-  writeAuditLog(req, 'RECURRING_SKIP_MONTH', `[${userId}] ${ym} 固定費スキップ`);
-  broadcastUpdate('recurring', userId);
-  res.json({ ok: true, skippedYm: ym });
-});
-
-app.delete('/api/recurring/:id', requireAuth, (req, res) => {
-  const userId = resolveUserId(req);
-  db.prepare('DELETE FROM recurring_expenses WHERE id = ? AND user_id = ?').run(req.params.id, userId);
-  broadcastUpdate('recurring', userId);
-  res.json({ ok: true });
-});
-
 function processRecurringExpenses(forceNow = false, targetUserId = null) {
-  const today = getTodayJST(), ym = today.slice(0, 7), [yNum, mNum] = ym.split('-').map(Number);
-  const lastDayOfMonth = new Date(Date.UTC(yNum, mNum, 0)).getUTCDate(), currentDay = Number(today.slice(8, 10));
-  const rules = targetUserId ? db.prepare('SELECT * FROM recurring_expenses WHERE active = 1 AND user_id = ?').all(targetUserId) : db.prepare('SELECT * FROM recurring_expenses WHERE active = 1').all();
-  let postedCount = 0;
-  for (const r of rules) {
-    if (r.last_posted_ym === ym) continue;
-    const targetDay = Math.min(lastDayOfMonth, Math.max(1, Number(r.day_of_month) || 1));
-    if (!forceNow && currentDay < targetDay) continue;
+  return processDueRecurringRules('recurring_expenses', (r, date) => {
     insertReceiptTx({
       id: `r_auto_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
-      userId: r.user_id || 'default', date: `${ym}-${String(targetDay).padStart(2, '0')}`,
+      userId: r.user_id || 'default', date,
       store: r.store || r.title, payer: r.payer || '自分', paymentMethod: r.payment_method || 'クレジットカード',
       overallDiscount: 0, overallDiscountReason: '', rewardPoints: 0, taxType: '内税', manualTotal: r.amount,
       memo: '【固定費自動計上】', imagePath: '', isDraft: false,
       items: [{ name: r.title, unitPrice: r.amount, qty: 1, remainingQty: 0, taxMode: 'inc', discountVal: 0, discountType: 'yen', category: r.category || '固定費・サブスク', storage: '常温', expiryDate: '', status: 'consumed' }]
     });
-    db.prepare('UPDATE recurring_expenses SET last_posted_ym = ? WHERE id = ?').run(ym, r.id);
-    postedCount++;
-  }
-  if (postedCount > 0) broadcastUpdate('all', targetUserId);
-  return postedCount;
+  }, forceNow, targetUserId);
 }
 
 app.post('/api/recurring/run', requireAuth, (req, res) => {
@@ -2371,11 +2436,6 @@ app.post('/api/recurring/run', requireAuth, (req, res) => {
   const count = processRecurringExpenses(true, userId), incCount = processRecurringIncomes(true, userId);
   writeAuditLog(req, 'RECURRING_RUN', `[${userId}] 手動反映 固定費=${count}件 / 定期収入=${incCount}件`);
   res.json({ ok: true, count: count + incCount, expenseCount: count, incomeCount: incCount });
-});
-
-app.get('/api/recurring-incomes', requireAuth, (req, res) => {
-  const userId = resolveUserId(req);
-  res.json(db.prepare('SELECT * FROM recurring_incomes WHERE user_id = ? ORDER BY day_of_month ASC').all(userId).map((r) => ({ ...r, active: Boolean(r.active) })));
 });
 
 app.post('/api/recurring-incomes', requireAuth, (req, res) => {
@@ -2405,47 +2465,11 @@ app.put('/api/recurring-incomes/:id', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-app.patch('/api/recurring-incomes/:id', requireAuth, (req, res) => {
-  const userId = resolveUserId(req);
-  if (typeof req.body?.active === 'boolean') {
-    db.prepare('UPDATE recurring_incomes SET active = ? WHERE id = ? AND user_id = ?').run(req.body.active ? 1 : 0, req.params.id, userId);
-    broadcastUpdate('recurring_incomes', userId);
-  }
-  res.json({ ok: true });
-});
-
-app.post('/api/recurring-incomes/:id/skip-month', requireAuth, (req, res) => {
-  const userId = resolveUserId(req);
-  const ym = getTodayJST().slice(0, 7);
-  db.prepare('UPDATE recurring_incomes SET last_posted_ym = ? WHERE id = ? AND user_id = ?').run(ym, req.params.id, userId);
-  writeAuditLog(req, 'RECURRING_INC_SKIP_MONTH', `[${userId}] ${ym} 定期収入スキップ`);
-  broadcastUpdate('recurring_incomes', userId);
-  res.json({ ok: true, skippedYm: ym });
-});
-
-app.delete('/api/recurring-incomes/:id', requireAuth, (req, res) => {
-  const userId = resolveUserId(req);
-  db.prepare('DELETE FROM recurring_incomes WHERE id = ? AND user_id = ?').run(req.params.id, userId);
-  broadcastUpdate('recurring_incomes', userId);
-  res.json({ ok: true });
-});
-
 function processRecurringIncomes(forceNow = false, targetUserId = null) {
-  const today = getTodayJST(), ym = today.slice(0, 7), [yNum, mNum] = ym.split('-').map(Number);
-  const lastDayOfMonth = new Date(Date.UTC(yNum, mNum, 0)).getUTCDate(), currentDay = Number(today.slice(8, 10));
-  const rules = targetUserId ? db.prepare('SELECT * FROM recurring_incomes WHERE active = 1 AND user_id = ?').all(targetUserId) : db.prepare('SELECT * FROM recurring_incomes WHERE active = 1').all();
-  let postedCount = 0;
-  for (const r of rules) {
-    if (r.last_posted_ym === ym) continue;
-    const targetDay = Math.min(lastDayOfMonth, Math.max(1, Number(r.day_of_month) || 1));
-    if (!forceNow && currentDay < targetDay) continue;
+  return processDueRecurringRules('recurring_incomes', (r, date) => {
     db.prepare('INSERT INTO incomes (id, user_id, date, title, category, amount, receiver, memo) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(`inc_auto_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, r.user_id || 'default', `${ym}-${String(targetDay).padStart(2, '0')}`, r.title, r.category || '給与・バイト', Number(r.amount) || 0, r.receiver || '自分', encryptFieldText(r.memo || '【定期収入自動計上】'));
-    db.prepare('UPDATE recurring_incomes SET last_posted_ym = ? WHERE id = ?').run(ym, r.id);
-    postedCount++;
-  }
-  if (postedCount > 0) broadcastUpdate('all', targetUserId);
-  return postedCount;
+      .run(`inc_auto_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`, r.user_id || 'default', date, r.title, r.category || '給与・バイト', Number(r.amount) || 0, r.receiver || '自分', encryptFieldText(r.memo || '【定期収入自動計上】'));
+  }, forceNow, targetUserId);
 }
 
 // --- SSE ---
@@ -2992,13 +3016,14 @@ function decryptBufferAesGcm(encBuf, passphrase) {
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
 }
 
-function buildFullArchiveBuffer(rawDbPath) {
-  const dbBytes = fs.readFileSync(rawDbPath), uploadsObj = {};
-  for (const fname of fs.readdirSync(UPLOAD_DIR)) {
+const gzipAsync = require('util').promisify(zlib.gzip);
+async function buildFullArchiveBuffer(rawDbPath) {
+  const dbBytes = await fs.promises.readFile(rawDbPath), uploadsObj = {};
+  for (const fname of await fs.promises.readdir(UPLOAD_DIR)) {
     const safeName = path.basename(fname), full = path.join(UPLOAD_DIR, safeName);
-    if (fs.statSync(full).isFile()) uploadsObj[safeName] = fs.readFileSync(full).toString('base64');
+    if ((await fs.promises.stat(full)).isFile()) uploadsObj[safeName] = (await fs.promises.readFile(full)).toString('base64');
   }
-  const gz = zlib.gzipSync(Buffer.from(JSON.stringify({ version: 1, createdAt: new Date().toISOString(), dbBase64: dbBytes.toString('base64'), uploads: uploadsObj }), 'utf8'));
+  const gz = await gzipAsync(Buffer.from(JSON.stringify({ version: 1, createdAt: new Date().toISOString(), dbBase64: dbBytes.toString('base64'), uploads: uploadsObj }), 'utf8'));
   return Buffer.concat([Buffer.from('RMBKARC1', 'ascii'), gz]);
 }
 
@@ -3064,7 +3089,7 @@ async function runBackup(prefix = 'receipts') {
   const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
   const rawDbTemp = path.join(BACKUP_DIR, `.tmp_${prefix}_${stamp}.db`);
   await db.backup(rawDbTemp);
-  let finalBuf = buildFullArchiveBuffer(rawDbTemp);
+  let finalBuf = await buildFullArchiveBuffer(rawDbTemp);
   try { fs.unlinkSync(rawDbTemp); } catch {}
   let finalName = `${prefix}_${stamp}.rmbak`;
   if (BACKUP_ENCRYPT_KEY) { finalBuf = encryptBufferAesGcm(finalBuf, BACKUP_ENCRYPT_KEY); finalName = `${finalName}.enc`; }
