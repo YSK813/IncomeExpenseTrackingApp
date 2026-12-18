@@ -399,7 +399,7 @@
         setTimeout(() => document.getElementById('login-user-input').focus(), 50); return;
       }
       document.getElementById('login-modal').classList.remove('open');
-      await loadSettings(); resetForm(true); resetIncomeForm(); checkDraftAvailability(); await loadAllData(); connectSSE();
+      await loadSettings(); resetForm(true); resetIncomeForm(); checkDraftAvailability(); await loadAllData(); connectSSE(); handleLaunchShortcut();
     }
 
     async function submitAppLogin() {
@@ -719,6 +719,7 @@
         <div class="stat-card" style="cursor:pointer;" onclick="switchTab('expiry')"><div class="label">期限間近・超過</div><div class="val" style="color:${urgentItems.length > 0 ? 'var(--danger)' : 'var(--success)'}">${urgentItems.length} 点</div><div style="font-size:0.73rem; color:var(--muted);">${warnDays}日以内対象</div></div>
         <div class="stat-card" style="cursor:pointer;" onclick="switchTab('shopping')"><div class="label">買い物リスト</div><div class="val">${uncheckedShopping.length} 件</div><div style="font-size:0.73rem; color:var(--muted);">未購入アイテム</div></div>
         <div class="stat-card" style="cursor:pointer;" onclick="switchTab('stats')"><div class="label">次回未引落予定</div><div class="val" style="color:#7c3aed">${yen(nextBillTotal)}</div><div style="font-size:0.73rem; color:var(--muted);">カード・後払い</div></div>
+        ${renderForecastCard(calcMonthEndForecast(thisYm))}
       `;
       const expEl = document.getElementById('home-expiry-list');
       expEl.innerHTML = urgentItems.length === 0 ? '<p style="color:var(--muted); font-size:0.86rem; margin:4px 0;">期限切れ・期限間近の食材はありません 🎉</p>' : urgentItems.slice(0, 8).map((it) => {
@@ -1664,6 +1665,117 @@
 
     function printHouseholdReport() { window.print(); }
 
+    // --- 月末の支出予測 ---
+    // 変動費: 今月のペース（日割り×月日数）と過去3ヶ月平均を経過日数で加重平均
+    // 固定費: 自動計上済み分＋今月まだ計上されていない有効な固定費ルール
+    const RECURRING_AUTO_MEMO = '【固定費自動計上】';
+    function calcMonthEndForecast(ym) {
+      const today = todayStr(), thisYm = today.slice(0, 7);
+      if (ym !== thisYm) return null;
+      const [y, m] = ym.split('-').map(Number), totalDays = new Date(y, m, 0).getDate(), elapsed = Math.max(1, Number(today.slice(8, 10)));
+      const isFixed = (r) => String(r.memo || '').includes(RECURRING_AUTO_MEMO);
+      const monthReceipts = receipts.filter((r) => !r.isDraft && (r.date || '').startsWith(ym));
+      const fixedPosted = monthReceipts.filter(isFixed).reduce((s, r) => s + getReceiptNetCost(r), 0);
+      const variableSoFar = monthReceipts.filter((r) => !isFixed(r)).reduce((s, r) => s + getReceiptNetCost(r), 0);
+      const fixedPending = recurringList.filter((r) => r.active && r.last_posted_ym !== ym).reduce((s, r) => s + (Number(r.amount) || 0), 0);
+      const pastVar = [];
+      for (let i = 1; i <= 3; i++) {
+        const pym = fmtYm(new Date(y, m - 1 - i, 1));
+        const list = receipts.filter((r) => !r.isDraft && !isFixed(r) && (r.date || '').startsWith(pym));
+        if (list.length > 0) pastVar.push(list.reduce((s, r) => s + getReceiptNetCost(r), 0));
+      }
+      const pastAvg = pastVar.length ? pastVar.reduce((s, v) => s + v, 0) / pastVar.length : null;
+      const pace = (variableSoFar / elapsed) * totalDays, weight = elapsed / totalDays;
+      const variableForecast = Math.max(variableSoFar, pastAvg === null ? pace : weight * pace + (1 - weight) * pastAvg);
+      const total = Math.round(variableForecast + fixedPosted + fixedPending);
+      const budget = Number(appSettings.monthlyBudget) || 0;
+      return { total, spentSoFar: variableSoFar + fixedPosted, fixedPending, budget, overBudget: budget > 0 ? total - budget : 0, elapsed, totalDays, hasHistory: pastAvg !== null };
+    }
+    function renderForecastCard(fc) {
+      if (!fc) return '';
+      const over = fc.budget > 0 && fc.overBudget > 0, color = fc.budget <= 0 ? 'var(--text)' : over ? 'var(--danger)' : 'var(--success)';
+      const sub = fc.budget > 0 ? (over ? `⚠️ 予算を ${yen(fc.overBudget)} 超過する見込み` : `予算内（残 ${yen(-fc.overBudget)} 見込み）`) : '予算未設定';
+      const detail = `${fc.elapsed}/${fc.totalDays}日経過・未計上の固定費 ${yen(fc.fixedPending)} を含む${fc.hasHistory ? '' : '・過去データなし'}`;
+      return `<div class="stat-card" title="${esc(detail)}"><div class="label">📈 月末の支出予測（実質）</div><div class="val" style="color:${color}">${yen(fc.total)}</div><div style="font-size:0.73rem; color:${over ? 'var(--danger)' : 'var(--muted)'};">${sub}</div></div>`;
+    }
+
+    // --- 年間レポート（印刷 / PDF保存） ---
+    function printAnnualReport() {
+      const year = selectedMonth.slice(0, 4);
+      const yReceipts = receipts.filter((r) => !r.isDraft && (r.date || '').startsWith(year)), yIncomes = incomes.filter((i) => (i.date || '').startsWith(year));
+      if (yReceipts.length === 0 && yIncomes.length === 0) return showToast(`${year}年のデータがありません`);
+      const budget = Number(appSettings.monthlyBudget) || 0;
+      const months = Array.from({ length: 12 }, (_, i) => {
+        const ym = `${year}-${String(i + 1).padStart(2, '0')}`;
+        const rs = yReceipts.filter((r) => r.date.startsWith(ym));
+        return { label: `${i + 1}月`, inc: yIncomes.filter((x) => x.date.startsWith(ym)).reduce((s, x) => s + (Number(x.amount) || 0), 0), exp: rs.reduce((s, r) => s + getReceiptTotal(r), 0), net: rs.reduce((s, r) => s + getReceiptNetCost(r), 0), count: rs.length };
+      });
+      const sum = (k) => months.reduce((s, m) => s + m[k], 0), incSum = sum('inc'), expSum = sum('exp'), netExpSum = sum('net');
+      const catMap = {}, payMap = {}, storeMap = {}, incCatMap = {}, medical = [];
+      let wastedAmt = 0, wastedCnt = 0;
+      yReceipts.forEach((r) => {
+        const tot = getReceiptTotal(r);
+        payMap[r.paymentMethod || '現金'] = (payMap[r.paymentMethod || '現金'] || 0) + tot;
+        const st = r.store || '不明'; if (!storeMap[st]) storeMap[st] = { amt: 0, cnt: 0 }; storeMap[st].amt += tot; storeMap[st].cnt += 1;
+        (r.items || []).forEach((it) => {
+          const sub = calcItemSubtotal(it), cat = it.category || 'その他';
+          catMap[cat] = (catMap[cat] || 0) + sub;
+          if (it.status === 'wasted') { wastedAmt += sub; wastedCnt++; }
+          if (/医療|病院|薬|通院|歯科|クリニック/.test(`${cat} ${it.name}`)) medical.push({ date: r.date, store: st, name: it.name, sub });
+        });
+      });
+      yIncomes.forEach((x) => { const c = x.category || 'その他'; incCatMap[c] = (incCatMap[c] || 0) + (Number(x.amount) || 0); });
+      const sorted = (obj) => Object.entries(obj).sort((a, b) => b[1] - a[1]);
+      const pct = (v, t) => (t > 0 ? `${((v / t) * 100).toFixed(1)}%` : '-');
+      const catTotal = Object.values(catMap).reduce((s, v) => s + v, 0);
+      const tbl = (head, rows) => `<table><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>`;
+      const medicalSum = medical.reduce((s, x) => s + x.sub, 0);
+      const html = `<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><title>${year}年 年間家計レポート</title><style>
+        body{font-family:system-ui,"Hiragino Sans","Yu Gothic",sans-serif;color:#111;margin:24px;font-size:12px}
+        h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:18px 0 6px;border-left:4px solid #2563eb;padding-left:6px}
+        .meta{color:#555;margin-bottom:12px}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+        .box{border:1px solid #ccc;border-radius:6px;padding:8px}.box .l{color:#555;font-size:11px}.box .v{font-size:16px;font-weight:700}
+        table{width:100%;border-collapse:collapse}th,td{border:1px solid #ccc;padding:4px 6px;text-align:right}th:first-child,td:first-child{text-align:left}th{background:#f1f5f9}
+        .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}.neg{color:#dc2626}.pos{color:#16a34a}.note{color:#555;font-size:11px}
+        @media print{body{margin:10mm}h2{break-after:avoid}table{break-inside:auto}tr{break-inside:avoid}}
+      </style></head><body>
+        <h1>${year}年 年間家計レポート</h1><div class="meta">ユーザー: ${esc(currentUserName || '')}　作成日: ${todayStr()}　レシート ${yReceipts.length}件 / 収入 ${yIncomes.length}件</div>
+        <div class="grid">
+          <div class="box"><div class="l">年間収入</div><div class="v pos">${yen(incSum)}</div></div>
+          <div class="box"><div class="l">年間支出</div><div class="v">${yen(expSum)}</div></div>
+          <div class="box"><div class="l">実質収支（ポイント還元 ${yen(expSum - netExpSum)}）</div><div class="v ${incSum - netExpSum >= 0 ? 'pos' : 'neg'}">${incSum - netExpSum >= 0 ? '+' : ''}${yen(incSum - netExpSum)}</div></div>
+          <div class="box"><div class="l">月平均支出 / 廃棄損失</div><div class="v">${yen(expSum / 12)}</div><div class="note">廃棄 ${yen(wastedAmt)}（${wastedCnt}点）</div></div>
+        </div>
+        <h2>月別収支</h2>
+        ${tbl(['月', '収入', '支出', '実質支出', '収支差', ...(budget > 0 ? ['予算差'] : []), '件数'], [...months.map((m) => `<tr><td>${m.label}</td><td>${yen(m.inc)}</td><td>${yen(m.exp)}</td><td>${yen(m.net)}</td><td class="${m.inc - m.net >= 0 ? 'pos' : 'neg'}">${yen(m.inc - m.net)}</td>${budget > 0 ? `<td class="${budget - m.net >= 0 ? 'pos' : 'neg'}">${m.count ? yen(budget - m.net) : '-'}</td>` : ''}<td>${m.count}</td></tr>`), `<tr><th>合計</th><th>${yen(incSum)}</th><th>${yen(expSum)}</th><th>${yen(netExpSum)}</th><th>${yen(incSum - netExpSum)}</th>${budget > 0 ? '<th></th>' : ''}<th>${yReceipts.length}</th></tr>`])}
+        <div class="two">
+          <div><h2>カテゴリ別支出</h2>${tbl(['カテゴリ', '金額', '構成比'], sorted(catMap).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${yen(v)}</td><td>${pct(v, catTotal)}</td></tr>`))}<div class="note">※明細小計ベース（全体値引き前）</div></div>
+          <div><h2>収入カテゴリ別</h2>${tbl(['カテゴリ', '金額', '構成比'], sorted(incCatMap).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${yen(v)}</td><td>${pct(v, incSum)}</td></tr>`))}
+          <h2>支払方法別</h2>${tbl(['支払方法', '金額', '構成比'], sorted(payMap).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${yen(v)}</td><td>${pct(v, expSum)}</td></tr>`))}</div>
+        </div>
+        <h2>店舗別 支出上位10</h2>
+        ${tbl(['店舗', '金額', '回数', '平均'], Object.entries(storeMap).sort((a, b) => b[1].amt - a[1].amt).slice(0, 10).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${yen(v.amt)}</td><td>${v.cnt}</td><td>${yen(v.amt / v.cnt)}</td></tr>`))}
+        <h2>医療費控除の参考（合計 ${yen(medicalSum)}）</h2>
+        ${medical.length ? tbl(['日付', '支払先', '品目', '金額'], medical.sort((a, b) => a.date.localeCompare(b.date)).map((x) => `<tr><td>${esc(x.date)}</td><td>${esc(x.store)}</td><td>${esc(x.name)}</td><td>${yen(x.sub)}</td></tr>`)) : '<p class="note">該当する明細はありません。</p>'}
+        <p class="note">※カテゴリ名・品目名に「医療・病院・薬・通院・歯科・クリニック」を含む明細を抽出した参考値です。申告の際は領収書等で必ずご確認ください。</p>
+      </body></html>`;
+      const w = window.open('', '_blank');
+      if (!w) return showToast('ポップアップがブロックされました。許可してから再度お試しください');
+      w.document.open(); w.document.write(html); w.document.close();
+      setTimeout(() => { try { w.focus(); w.print(); } catch {} }, 300);
+    }
+
+    // --- ホーム画面ショートカット（manifest shortcuts）からの起動処理 ---
+    function handleLaunchShortcut() {
+      const params = new URLSearchParams(window.location.search), action = params.get('action'), tab = params.get('tab');
+      if (!action && !tab) return;
+      try { history.replaceState(null, '', window.location.pathname); } catch {}
+      if (action === 'receipt' || action === 'income') {
+        switchEntryMode(action === 'income' ? 'income' : 'expense'); switchTab('entry');
+        if (action === 'receipt') setTimeout(() => { const f = document.getElementById('f-image'); if (f) f.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 100);
+      } else if (['home', 'entry', 'history', 'calendar', 'expiry', 'shopping', 'stats'].includes(tab)) switchTab(tab);
+    }
+
     function renderStats() {
       const periodLabelText = periodMode === 'all' ? '全期間' : periodMode === 'year' ? `${selectedMonth.slice(0, 4)}年` : selectedMonth, statsPeriodLbl = document.getElementById('stats-period-label');
       if (statsPeriodLbl) statsPeriodLbl.textContent = periodLabelText;
@@ -1679,7 +1791,7 @@
         (r.items || []).forEach((it) => { const sub = calcItemSubtotal(it); catMap[it.category || 'その他'] = (catMap[it.category || 'その他'] || 0) + sub; if (it.status === 'consumed') consumed++; if (it.status === 'wasted') { wasted++; wastedAmt += sub; wastedItems.push({ ...it, store: r.store, date: r.date, sub }); if (!wasteRankMap[it.name]) wasteRankMap[it.name] = { count: 0, amount: 0 }; wasteRankMap[it.name].count += 1; wasteRankMap[it.name].amount += sub; } });
       });
       const rate = consumed + wasted > 0 ? Math.round((consumed / (consumed + wasted)) * 100) : 100;
-      document.getElementById('stats-summary').innerHTML = `<div class="stat-card"><div class="label">対象期間</div><div class="val" style="font-size:1rem;">${periodLabelText}</div></div><div class="stat-card"><div class="label">実質収支差額（還元 ${yen(rewardSum)}pt）</div><div class="val" style="color:${netSum >= 0 ? 'var(--success)' : 'var(--danger)'}">${netSum >= 0 ? '+' : ''}${yen(netSum)}</div></div><div class="stat-card"><div class="label">食材消費率</div><div class="val" style="color:var(--success)">${rate}%</div></div><div class="stat-card"><div class="label">廃棄損失額</div><div class="val" style="color:var(--danger)">${yen(wastedAmt)} (${wasted}点)</div></div>`;
+      document.getElementById('stats-summary').innerHTML = `<div class="stat-card"><div class="label">対象期間</div><div class="val" style="font-size:1rem;">${periodLabelText}</div></div><div class="stat-card"><div class="label">実質収支差額（還元 ${yen(rewardSum)}pt）</div><div class="val" style="color:${netSum >= 0 ? 'var(--success)' : 'var(--danger)'}">${netSum >= 0 ? '+' : ''}${yen(netSum)}</div></div><div class="stat-card"><div class="label">食材消費率</div><div class="val" style="color:var(--success)">${rate}%</div></div><div class="stat-card"><div class="label">廃棄損失額</div><div class="val" style="color:var(--danger)">${yen(wastedAmt)} (${wasted}点)</div></div>${periodMode === 'month' ? renderForecastCard(calcMonthEndForecast(selectedMonth)) : ''}`;
       renderWallets(); renderCardBills(); renderSubscriptions(); renderGoals();
 
       const months = [], [baseY, baseM] = selectedMonth.split('-').map(Number);

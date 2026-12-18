@@ -395,7 +395,10 @@
       <section id="tab-stats" class="tab-panel">
         <div class="card no-print" style="padding:10px 14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <div style="display:flex; gap:6px; align-items:center;"><button type="button" class="btn btn-outline btn-sm" onclick="changeMonth(-1)">◀ 前月</button><strong id="stats-period-label" style="min-width:85px; text-align:center;"></strong><button type="button" class="btn btn-outline btn-sm" onclick="changeMonth(1)">次月 ▶</button><button type="button" class="btn btn-outline btn-sm" onclick="toggleYearPeriod()">年別切替</button></div>
-          <button type="button" class="btn btn-primary btn-sm" onclick="printHouseholdReport()">🖨️ 月次・年次レポート印刷 / PDF保存</button>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="printHouseholdReport()">🖨️ 月次・年次レポート印刷 / PDF保存</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="printAnnualReport()">📄 年間レポート（PDF）</button>
+          </div>
         </div>
         <div class="summary-grid" id="stats-summary"></div>
         <div class="card"><div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;"><h2 style="margin:0;">🤖 AI家計診断＆節約アドバイス（前月比・前年同月比対応）</h2><button type="button" class="btn btn-primary btn-sm" onclick="requestAIDiagnosis()">現在の期間を診断する</button></div><div id="ai-diagnose-result-box" style="display:none; background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:12px; font-size:0.86rem; white-space:pre-wrap;"></div></div>

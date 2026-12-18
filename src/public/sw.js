@@ -1,4 +1,4 @@
-const CACHE_NAME = 'receipt-app-v13';
+const CACHE_NAME = 'receipt-app-v14';
 const ASSETS = ['/', '/style.css', '/app.js', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -39,7 +39,7 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(event.request))
+      .catch(() => caches.match(event.request).then((r) => r || (event.request.mode === 'navigate' ? caches.match('/') : undefined)))
   );
 });
 

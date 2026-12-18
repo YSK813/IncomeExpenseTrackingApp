@@ -12,5 +12,35 @@
         "type": "image/svg+xml",
         "purpose": "any maskable"
         }
+    ],
+    "shortcuts": [
+        {
+            "name": "レシート撮影・入力",
+            "short_name": "レシート入力",
+            "description": "レシート画像の撮影・支出入力画面を直接開きます",
+            "url": "/?action=receipt",
+            "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+        },
+        {
+            "name": "収入を記録",
+            "short_name": "収入記録",
+            "description": "収入の入力画面を直接開きます",
+            "url": "/?action=income",
+            "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+        },
+        {
+            "name": "買い物リスト",
+            "short_name": "買物リスト",
+            "description": "買い物リストを直接開きます",
+            "url": "/?tab=shopping",
+            "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+        },
+        {
+            "name": "期限・在庫を確認",
+            "short_name": "期限・在庫",
+            "description": "賞味期限と常備品ストックの確認画面を開きます",
+            "url": "/?tab=expiry",
+            "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+        }
     ]
 }
