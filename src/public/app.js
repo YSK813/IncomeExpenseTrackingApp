@@ -731,6 +731,34 @@
       shopEl.innerHTML = uncheckedShopping.length === 0 ? '<p style="color:var(--muted); font-size:0.86rem; margin:4px 0;">未購入の買い物リストはありません</p>' : uncheckedShopping.slice(0, 8).map((s) => `<div class="line-row" style="padding:6px 0;"><label style="display:flex; align-items:center; gap:8px; margin:0; cursor:pointer; font-size:0.9rem; color:var(--text);"><input type="checkbox" style="width:17px; height:17px;" onchange="toggleShopping('${s.id}', this.checked)" /><span>${s.priority === 'high' ? '<span class="badge badge-danger">至急</span> ' : ''}<strong>${esc(s.name)}</strong> ×${s.qty}${s.assignee ? ` <span class="badge badge-purple">担当:${esc(s.assignee)}</span>` : ''}${s.target_price ? ` <span class="badge badge-blue">上限${yen(s.target_price)}</span>` : ''}${s.planned_date ? ` <span class="badge badge-gray">予定:${esc(s.planned_date)}</span>` : ''}${s.note ? `<span style="font-size:0.76rem; color:#b45309;">（${esc(s.note)}）</span>` : ''}</span></label></div>`).join('');
       const todayReceipts = receipts.filter((r) => !r.isDraft && r.date === today), todayIncomes = incomes.filter((i) => i.date === today), recEl = document.getElementById('home-today-records');
       recEl.innerHTML = (todayReceipts.length === 0 && todayIncomes.length === 0) ? `<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;"><h2 style="margin:0;">📅 本日（${today}）の収支記録</h2><button type="button" class="btn btn-primary btn-sm" onclick="switchTab('entry')">＋ 記録を追加</button></div><p style="color:var(--muted); font-size:0.86rem; margin:8px 0 0;">本日の記録はまだありません。</p>` : `<h2 style="margin-bottom:8px;">📅 本日（${today}）の収支記録</h2>` + todayIncomes.map((inc) => `<div class="line-row" style="padding:5px 0;"><span><span class="badge badge-ok">収入</span> <strong>${esc(inc.title)}</strong>（${esc(inc.category)}）</span><strong style="color:var(--success)">+${yen(inc.amount)}</strong></div>`).join('') + todayReceipts.map((r) => `<div class="line-row" style="padding:5px 0;"><span><span class="badge badge-blue">支出</span> <strong>${esc(r.store)}</strong>（${(r.items || []).map((i) => esc(i.name)).join('、')}）</span><strong style="color:var(--primary)">-${yen(getReceiptTotal(r))}</strong></div>`).join('');
+      renderHomeReplenishSuggestions();
+    }
+
+    // --- 消耗品の購入サイクル予測＆自動補充提案 ---
+    function renderHomeReplenishSuggestions() {
+      const card = document.getElementById('home-replenish-card'), listEl = document.getElementById('home-replenish-list');
+      if (!card || !listEl) return;
+      const inShopping = new Set(shoppingList.filter((s) => !s.checked).map((s) => String(s.name || '').trim().toLowerCase()));
+      const candidates = [];
+      for (const st of getProductStatsMap().values()) {
+        if (!st.avgCycleDays || st.avgCycleDays < 2 || st.avgCycleDays > 90 || st.daysSinceLastBuy === null) continue;
+        if (inShopping.has(String(st.name || '').trim().toLowerCase())) continue;
+        const ratio = st.daysSinceLastBuy / st.avgCycleDays;
+        if (ratio >= 0.8) candidates.push({ ...st, ratio });
+      }
+      candidates.sort((a, b) => b.ratio - a.ratio);
+      if (candidates.length === 0) { card.style.display = 'none'; listEl.innerHTML = ''; return; }
+      card.style.display = '';
+      listEl.innerHTML = candidates.slice(0, 6).map((c) => {
+        const overdue = c.daysSinceLastBuy >= c.avgCycleDays;
+        const badge = overdue ? `<span class="badge badge-danger">目安超過 (+${c.daysSinceLastBuy - c.avgCycleDays}日)</span>` : `<span class="badge badge-warn">そろそろ補充</span>`;
+        return `<div class="line-row" style="padding:6px 0; font-size:0.86rem;"><div><strong>${esc(c.name)}</strong> ${badge}<div style="font-size:0.75rem; color:var(--muted);">平均 ${c.avgCycleDays}日ごとに購入 / 前回から ${c.daysSinceLastBuy}日経過${c.minPrice ? ` / 底値 ${yen(c.minPrice)}` : ''}</div></div><button type="button" class="btn btn-primary btn-sm" onclick="addReplenishToShopping('${esc(c.name)}', ${Number(c.minPrice) || 0})">＋ 買物リスト</button></div>`;
+      }).join('');
+    }
+    async function addReplenishToShopping(name, targetPrice) {
+      const res = await apiFetch('/api/shopping', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, qty: 1, note: '購入サイクル予測から追加', targetPrice: targetPrice || '' }) });
+      if (!res.ok) return showToast('買い物リストへの追加に失敗しました');
+      showToast(`「${name}」を買い物リストに追加しました`);
     }
 
     function updateDatalists() {
@@ -1081,6 +1109,15 @@
       const payload = collectFormPayload(); payload.items = payload.items.filter((i) => i.name !== ''); payload.isDraft = Boolean(isDraft);
       if (!payload.store) return showToast('店舗名を入力してください');
       if (!isDraft && payload.items.length === 0) return showToast('商品名を1つ以上入力してください');
+      // 重複登録チェック（新規確定保存時のみ：同日・同店舗・同合計金額）
+      if (!isDraft && !editingId) {
+        const newTotal = getReceiptTotal(payload), storeNorm = payload.store.trim().toLowerCase();
+        const dup = receipts.find((r) => !r.isDraft && r.date === payload.date && String(r.store || '').trim().toLowerCase() === storeNorm && getReceiptTotal(r) === newTotal);
+        if (dup) {
+          const ok = await showConfirm('重複登録の確認', `同じ日付・店舗・合計金額のレシートがすでに登録されています。\n\n日付: ${dup.date}\n店舗: ${dup.store}\n合計: ${yen(newTotal)}\n\nこのまま追加登録しますか？`);
+          if (!ok) return;
+        }
+      }
       const res = await apiFetch(editingId ? `/api/receipts/${editingId}` : '/api/receipts', { method: editingId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       if (!res.ok) return showToast('保存に失敗しました');
       discardDraft(); showToast(isDraft ? '未確定レシートとして保存しました' : (editingId ? 'レシートを更新しました' : 'レシートを保存しました')); resetForm();
@@ -1567,11 +1604,19 @@
       const el = document.getElementById('stats-subscriptions');
       if (!el) return;
       const monthlyEst = subscriptionsList.reduce((s, sub) => s + (sub.cycle === 'yearly' ? Math.round((Number(sub.amount) || 0) / 12) : (Number(sub.amount) || 0)), 0);
+      const yearlyEst = subscriptionsList.reduce((s, sub) => s + (sub.cycle === 'yearly' ? (Number(sub.amount) || 0) : (Number(sub.amount) || 0) * 12), 0);
+      const sortedSubs = [...subscriptionsList].sort((a, b) => String(a.next_billing_date || '9999-12-31').localeCompare(String(b.next_billing_date || '9999-12-31')));
+      const upcoming = sortedSubs.filter((sub) => { const d = sub.next_billing_date ? diffDays(sub.next_billing_date) : null; return d !== null && d <= 14; });
+      const alertBanner = upcoming.length > 0 ? `<div class="warn-banner" style="margin-bottom:10px; padding:8px 12px; font-size:0.82rem;">🔔 14日以内に更新予定（または更新日超過）のサブスクが <strong>${upcoming.length}件</strong> あります: ${upcoming.map((s) => `${esc(s.name)}（${esc(s.next_billing_date)}）`).join(' / ')}</div>` : '';
       el.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
           <h2 style="margin:0;">📺 サブスクリプション一覧・更新日アラート</h2>
-          <span class="badge badge-purple">月換算: ${yen(monthlyEst)}/月</span>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <span class="badge badge-purple">月換算: ${yen(monthlyEst)}/月</span>
+            <span class="badge badge-blue">年額換算: ${yen(yearlyEst)}/年</span>
+          </div>
         </div>
+        ${alertBanner}
         <div class="grid-4" style="margin-bottom:10px;">
           <input type="text" id="sub-name" placeholder="サービス名（例: 動画配信、クラウド）" />
           <input type="number" id="sub-amount" min="1" placeholder="金額（円）" />
@@ -1582,10 +1627,11 @@
           <select id="sub-pay" style="max-width:220px;">${(appSettings.paymentMethods || ['クレジットカード']).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('')}</select>
           <button type="button" class="btn btn-primary btn-sm" onclick="addSubscriptionItem()">サブスクを追加</button>
         </div>
-        ${subscriptionsList.length === 0 ? '<p style="color:var(--muted); margin:0; font-size:0.84rem;">登録されたサブスクリプションはありません</p>' : subscriptionsList.map((sub) => {
+        ${sortedSubs.length === 0 ? '<p style="color:var(--muted); margin:0; font-size:0.84rem;">登録されたサブスクリプションはありません</p>' : sortedSubs.map((sub) => {
           const d = sub.next_billing_date ? diffDays(sub.next_billing_date) : null;
-          const alertBadge = d !== null && d >= 0 && d <= 7 ? `<span class="badge badge-warn">あと${d}日で更新</span>` : '';
-          return `<div class="line-row" style="padding:6px 0; font-size:0.84rem;"><div><strong>${esc(sub.name)}</strong> <span class="badge badge-gray">${sub.cycle === 'yearly' ? '年額' : '月額'}</span> ${alertBadge}<div style="font-size:0.74rem; color:var(--muted);">次回更新日: ${esc(sub.next_billing_date)} / ${esc(sub.payment_method)}</div></div><div style="display:flex; align-items:center; gap:8px;"><strong>${yen(sub.amount)}</strong><button type="button" class="btn btn-outline btn-sm" onclick="deleteSubscriptionItem('${esc(sub.id)}')">削除</button></div></div>`;
+          const annualAmt = sub.cycle === 'yearly' ? (Number(sub.amount) || 0) : (Number(sub.amount) || 0) * 12;
+          const alertBadge = d === null ? '' : d < 0 ? `<span class="badge badge-danger">更新日超過 (${Math.abs(d)}日)</span>` : d === 0 ? `<span class="badge badge-danger">本日更新</span>` : d <= 3 ? `<span class="badge badge-danger">あと${d}日で更新</span>` : d <= 14 ? `<span class="badge badge-warn">あと${d}日で更新</span>` : '';
+          return `<div class="line-row" style="padding:6px 0; font-size:0.84rem;"><div><strong>${esc(sub.name)}</strong> <span class="badge badge-gray">${sub.cycle === 'yearly' ? '年額' : '月額'}</span> ${alertBadge}<div style="font-size:0.74rem; color:var(--muted);">次回更新日: ${esc(sub.next_billing_date)} / ${esc(sub.payment_method)} / 年換算 ${yen(annualAmt)}</div></div><div style="display:flex; align-items:center; gap:8px;"><strong>${yen(sub.amount)}</strong><button type="button" class="btn btn-outline btn-sm" onclick="deleteSubscriptionItem('${esc(sub.id)}')">削除</button></div></div>`;
         }).join('')}
       `;
     }
@@ -2613,6 +2659,54 @@
       if (!res.ok) return showToast(json.error || '全データ削除に失敗しました');
       await loadAllData(); showToast('全データを削除しました（事前スナップショット保存済）');
     }
+
+    // --- 横断クイック検索（Ctrl+K） ---
+    function openQuickSearchModal() {
+      const m = document.getElementById('quick-search-modal'), inp = document.getElementById('quick-search-input');
+      if (!m || !inp) return;
+      m.classList.add('open'); inp.value = ''; renderQuickSearchResults();
+      setTimeout(() => inp.focus(), 40);
+    }
+    function closeQuickSearchModal() { const m = document.getElementById('quick-search-modal'); if (m) m.classList.remove('open'); }
+    function jumpQuickSearch(kind, id) {
+      closeQuickSearchModal();
+      if (kind === 'receipt') openReceiptDetailModal(id);
+      else if (kind === 'income') switchTab('history');
+      else if (kind === 'shopping') switchTab('shopping');
+      else if (kind === 'stock') { switchTab('expiry'); if (typeof switchExpirySubMode === 'function') switchExpirySubMode('stock'); }
+      else if (kind === 'expiry') switchTab('expiry');
+    }
+    function renderQuickSearchResults() {
+      const el = document.getElementById('quick-search-results'), q = String(document.getElementById('quick-search-input')?.value || '').trim().toLowerCase();
+      if (!el) return;
+      if (!q) { el.innerHTML = '<p style="color:var(--muted); font-size:0.84rem; margin:4px 0;">キーワードを入力すると、レシート・収入・買物リスト・在庫・期限食材をまとめて検索します。</p>'; return; }
+      const hits = [];
+      receipts.forEach((r) => {
+        const hay = `${r.store || ''} ${r.memo || ''} ${(r.items || []).map((i) => `${i.name || ''} ${i.janCode || ''}`).join(' ')}`.toLowerCase();
+        if (hay.includes(q)) hits.push({ kind: 'receipt', id: r.id, badge: 'レシート', cls: 'badge-blue', title: `${r.store}（${r.date}）`, sub: (r.items || []).map((i) => i.name).slice(0, 4).join('・'), right: yen(getReceiptTotal(r)) });
+      });
+      incomes.forEach((inc) => {
+        if (`${inc.title || ''} ${inc.category || ''} ${inc.memo || ''}`.toLowerCase().includes(q)) hits.push({ kind: 'income', id: inc.id, badge: '収入', cls: 'badge-ok', title: `${inc.title}（${inc.date}）`, sub: inc.category || '', right: `+${yen(inc.amount)}` });
+      });
+      shoppingList.forEach((s) => {
+        if (`${s.name || ''} ${s.note || ''}`.toLowerCase().includes(q)) hits.push({ kind: 'shopping', id: s.id, badge: '買物', cls: 'badge-warn', title: s.name, sub: s.checked ? '購入済み' : '未購入', right: `×${s.qty}` });
+      });
+      stockList.forEach((st) => {
+        if (`${st.name || ''} ${st.category || ''}`.toLowerCase().includes(q)) hits.push({ kind: 'stock', id: st.id, badge: '在庫', cls: 'badge-purple', title: st.name, sub: st.category || '', right: `残 ${st.current_qty}/${st.min_qty}` });
+      });
+      receipts.forEach((r) => {
+        if (r.isDraft) return;
+        (r.items || []).forEach((it) => {
+          if (it.expiryDate && (it.status || 'active') === 'active' && `${it.name || ''} ${it.storage || ''}`.toLowerCase().includes(q)) hits.push({ kind: 'expiry', id: it.id, badge: '期限', cls: 'badge-danger', title: it.name, sub: `${it.storage || '冷蔵'} / 期限 ${it.expiryDate}`, right: '' });
+        });
+      });
+      if (hits.length === 0) { el.innerHTML = '<p style="color:var(--muted); font-size:0.84rem; margin:4px 0;">一致する項目はありませんでした。</p>'; return; }
+      el.innerHTML = hits.slice(0, 30).map((h) => `<div class="line-row" style="padding:7px 6px; cursor:pointer; border-radius:6px;" onclick="jumpQuickSearch('${h.kind}','${esc(h.id)}')"><div><span class="badge ${h.cls}">${h.badge}</span> <strong>${esc(h.title)}</strong><div style="font-size:0.75rem; color:var(--muted);">${esc(h.sub)}</div></div><strong>${esc(h.right)}</strong></div>`).join('');
+    }
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openQuickSearchModal(); }
+      else if (e.key === 'Escape') closeQuickSearchModal();
+    });
 
     initApp();
   

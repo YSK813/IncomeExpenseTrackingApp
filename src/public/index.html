@@ -13,6 +13,7 @@
   <header>
     <h1><span id="sync-dot" class="sync-dot" title="リアルタイム同期状態"></span>レシート＆賞味期限</h1>
     <div class="header-actions">
+      <button type="button" class="btn btn-header btn-sm" title="横断クイック検索 (Ctrl+K)" onclick="openQuickSearchModal()">🔍 検索</button>
       <button type="button" class="btn btn-header btn-sm" id="header-user-btn" title="別ユーザーへ切替（パスワード認証）" onclick="openUserSwitchModal()">👤 切替</button>
       <button type="button" class="btn btn-header btn-sm" id="theme-mode-btn" onclick="cycleThemeMode()">🌗 自動</button>
       <button type="button" class="btn btn-header btn-sm" id="ui-mode-btn" onclick="cycleUiMode()">表示: 自動</button>
@@ -124,6 +125,13 @@
           <div class="card"><div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;"><h2 style="margin:0;">🛒 買い物リスト（未購入）</h2><button type="button" class="btn btn-outline btn-sm" onclick="switchTab('shopping')">追加・編集</button></div><div id="home-shopping-list"></div></div>
         </div>
         <div class="card" id="home-today-records"></div>
+        <div class="card" id="home-replenish-card" style="display:none;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+            <h2 style="margin:0;">🔁 そろそろ切れる頃？（購入サイクルからの補充提案）</h2>
+            <span style="font-size:0.76rem; color:var(--muted);">過去の購入間隔から自動予測</span>
+          </div>
+          <div id="home-replenish-list"></div>
+        </div>
         <div class="grid-2">
           <div class="card"><div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;"><h2 style="margin:0;">📦 不足している日用品・常備品</h2><button type="button" class="btn btn-outline btn-sm" onclick="switchTab('expiry'); switchExpirySubMode('stock')">在庫管理へ</button></div><div id="home-stock-alert-list"></div></div>
           <div class="card"><div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;"><h2 style="margin:0;">🎯 貯金目標（積立ゴール）</h2><button type="button" class="btn btn-outline btn-sm" onclick="switchTab('stats')">目標を追加・管理</button></div><div id="home-goals-list"></div></div>
@@ -720,6 +728,16 @@
   <div id="login-modal" class="modal-backdrop"><div class="modal" style="max-width:380px; text-align:left;"><h2 id="login-modal-title" style="margin-top:0; text-align:center;">アカウントログイン</h2><p id="login-modal-desc" style="font-size:0.82rem; color:var(--muted); margin-top:0; text-align:center;">アカウント名とパスワードを入力してください。</p><div style="margin-bottom:10px;"><label id="login-user-label" for="login-user-input">アカウント名</label><input type="text" id="login-user-input" placeholder="アカウント名を入力" autocomplete="username" onkeydown="if(event.key==='Enter') submitAppLogin()" /></div><div style="margin-bottom:10px;"><label id="login-pw-label" for="login-pw-input">パスワード</label><div style="display:flex; gap:6px;"><input type="password" id="login-pw-input" placeholder="パスワード" autocomplete="current-password" onkeydown="if(event.key==='Enter') submitAppLogin()" /><button type="button" class="btn btn-outline btn-sm" onclick="togglePasswordVisibility('login-pw-input', this)">👁</button></div></div><div id="login-pw-confirm-wrap" style="display:none; margin-bottom:10px;"><label for="login-pw-confirm-input">パスワード（確認）</label><div style="display:flex; gap:6px;"><input type="password" id="login-pw-confirm-input" placeholder="もう一度パスワードを入力" autocomplete="new-password" onkeydown="if(event.key==='Enter') submitAppLogin()" /><button type="button" class="btn btn-outline btn-sm" onclick="togglePasswordVisibility('login-pw-confirm-input', this)">👁</button></div></div><div id="login-totp-wrap" style="display:none; margin-bottom:12px;"><label for="login-totp-input">2段階認証コード（6桁）</label><input type="text" id="login-totp-input" inputmode="numeric" placeholder="認証アプリの6桁コード" onkeydown="if(event.key==='Enter') submitAppLogin()" /></div><button type="button" id="login-submit-btn" class="btn btn-primary" style="width:100%; padding:10px;" onclick="submitAppLogin()">ログイン</button><p id="login-error-msg" style="color:var(--danger); font-size:0.82rem; font-weight:700; margin:8px 0 0; text-align:center;"></p><div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border); text-align:center; display:grid; gap:6px;"><button type="button" id="toggle-register-mode-btn" class="btn btn-outline btn-sm" style="width:100%;" onclick="toggleRegisterMode()">✨ 新規アカウント作成</button><button type="button" id="toggle-admin-login-btn" class="btn btn-outline btn-sm" style="width:100%;" onclick="toggleAdminLoginMode()">🛡️ 管理者用ログイン</button></div></div></div>
   <div id="custom-confirm-modal" class="modal-backdrop" style="z-index:80;"><div class="modal" style="max-width:380px;"><h3 id="cconfirm-title" style="margin-top:0;">確認</h3><p id="cconfirm-msg" style="font-size:0.88rem; color:var(--text); white-space:pre-line;"></p><div style="display:flex; gap:8px; justify-content:flex-end; margin-top:14px;"><button type="button" class="btn btn-outline" id="cconfirm-cancel">キャンセル</button><button type="button" class="btn btn-danger" id="cconfirm-ok">実行する</button></div></div></div>
   <div id="custom-prompt-modal" class="modal-backdrop" style="z-index:80;"><div class="modal" style="max-width:380px;"><h3 id="cprompt-title" style="margin-top:0;">金額入力</h3><p id="cprompt-msg" style="font-size:0.85rem; color:var(--muted); margin-top:0;"></p><input type="number" id="cprompt-input" placeholder="金額（円）を入力" onkeydown="if(event.key==='Enter') document.getElementById('cprompt-ok').click()" /><div style="display:flex; gap:8px; justify-content:flex-end; margin-top:14px;"><button type="button" class="btn btn-outline" id="cprompt-cancel">キャンセル</button><button type="button" class="btn btn-primary" id="cprompt-ok">確定</button></div></div></div>
+  <div id="quick-search-modal" class="modal-backdrop" style="z-index:75;" onclick="if(event.target===this) closeQuickSearchModal()">
+    <div class="modal" style="max-width:560px; text-align:left;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+        <h2 style="margin:0;">🔍 横断クイック検索 <span style="font-size:0.74rem; font-weight:500; color:var(--muted);">(Ctrl+K / Escで閉じる)</span></h2>
+        <button type="button" class="btn btn-outline btn-sm" onclick="closeQuickSearchModal()">閉じる</button>
+      </div>
+      <input type="text" id="quick-search-input" placeholder="店舗名・商品名・メモ・JAN・収入・買物リスト・在庫を横断検索..." oninput="renderQuickSearchResults()" autocomplete="off" />
+      <div id="quick-search-results" style="margin-top:10px; max-height:60vh; overflow-y:auto;"></div>
+    </div>
+  </div>
   <div id="toast" class="toast"></div>
 
   <script src="/app.js"></script>
