@@ -1,6 +1,6 @@
 {
-    "name": "レシート＆賞味期限メモ",
-    "short_name": "レシートメモ",
+    "name": "chobod",
+    "short_name": "chobod",
     "start_url": "/",
     "display": "standalone",
     "background_color": "#f4f6f9",

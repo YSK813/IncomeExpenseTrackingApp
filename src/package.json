@@ -1,7 +1,7 @@
 {
-    "name": "receipt-manager-pro",
+    "name": "chobod",
     "version": "2.0.0",
-    "description": "レシート＆賞味期限管理アプリ（SQLite / SSE / PWA / 通知対応）",
+    "description": "chobod - レシート＆賞味期限管理アプリ（SQLite / SSE / PWA / 通知対応）",
     "main": "server.js",
     "scripts": {
         "start": "node server.js"

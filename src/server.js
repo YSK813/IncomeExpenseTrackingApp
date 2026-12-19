@@ -3190,7 +3190,7 @@ function getLanAddresses() {
 const server = app.listen(PORT, BIND_HOST, () => {
   const s = getAppSettings();
   console.log('==========================================');
-  console.log('レシート＆賞味期限管理サーバー 起動');
+  console.log('chobod サーバー 起動');
   console.log(`バインドホスト       : ${BIND_HOST}:${PORT}`);
   console.log(`ローカルアクセス     : http://localhost:${PORT}`);
   getLanAddresses().forEach((ip) => console.log(`他端末アクセス       : http://${ip}:${PORT}`));
